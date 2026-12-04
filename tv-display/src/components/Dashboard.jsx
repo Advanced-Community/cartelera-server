@@ -10,9 +10,14 @@ import SlideInfo from './slides/SlideInfo';
 import SlideVelocity from './slides/SlideVelocity';
 import SlideWaste from './slides/SlideWaste';
 import SlideProductionInfo from './slides/SlideProductionInfo';
+import SlideMantenimientoOTs from './slides/SlideMantenimientoOTs';
 import SlidePendingConfiguration from './slides/SlidePendingConfiguration';
 import SlideMorrocelGeneral from './slides/SlideMorrocelGeneral';
 import SlideMorrocelVelocidad from './slides/SlideMorrocelVelocidad';
+import SlideWidgetScreen from './slides/SlideWidgetScreen';
+import { normalizeScreens, normalizeComplemento, getWidgetMeta } from '../data/widgetRegistry';
+import { DEMO_SCREENS, useDemoMantenimiento } from '../data/demoData';
+import { registrarTelemetria } from '../data/telemetryHistory';
 import TopBar from './TopBar';
 import ConnectionBadge from './ConnectionBadge';
 import Login from './Login';
@@ -21,6 +26,9 @@ const SLIDE_DURATION = 16_000; // 16 segundos
 
 /* Modo SUPER CARTELERA: maquina_id sentinela (-1) = todas las máquinas de MORROCEL + CUREX */
 const SUPER_CARTELERA_MAQUINA_ID = -1;
+
+/* La data de mantenimiento (OTs + telemetría) vive en la empresa MANTENIMIENTO (id = 3). */
+const MANTENIMIENTO_EMPRESA_ID = 3;
 const isProdInfoSlideId = (id) =>
   id?.startsWith('prod-info') ||
   id?.startsWith('produccion-info') ||
@@ -126,6 +134,48 @@ async function fetchSuperCarteleraData() {
   return { curex, morrocel };
 }
 
+/* Bundle de KPIs de mantenimiento (una request alimenta todos los widgets configurados).
+   `maquina_id` filtra la telemetría: cada TV muestra los valores de su propia máquina. */
+async function fetchMantenimientoBundle(empresa_id, maquina_id = null) {
+  const headers = {};
+  const token = localStorage.getItem('curex_token');
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  try {
+    const mQuery = maquina_id ? `&maquina_id=${maquina_id}` : '';
+    const res = await fetch(`${API}/api/public/mantenimiento?empresa_id=${empresa_id}${mQuery}`, { headers });
+    const json = await res.json().catch(() => ({ success: false, data: {} }));
+    if (!json.success) return {
+      solicitudes: [],
+      listas: { ots_abiertas: [], ots_activas: [], solicitudes_sin_ot: [] },
+      telemetria: { variables: {}, actualizado: null },
+      actualizado: null,
+    };
+    const d = json.data || {};
+    const solicitudes = Array.isArray(d.listas?.ots_activas) ? d.listas.ots_activas : [];
+    return {
+      solicitudes,
+      listas: d.listas || { ots_abiertas: [], ots_activas: [], solicitudes_sin_ot: [] },
+      telemetria: {
+        variables: d.telemetria?.variables || {},
+        actualizado: d.telemetria?.actualizado || null,
+      },
+      actualizado: d.telemetria?.actualizado || null,
+      mes: d.mes || null,
+      kpis: d.kpis || {},
+      rankings: d.rankings || {},
+      serie: d.serie || [],
+    };
+  } catch (err) {
+    console.error('[Dashboard] Error cargando bundle de mantenimiento:', err);
+    return {
+      solicitudes: [],
+      listas: { ots_abiertas: [], ots_activas: [], solicitudes_sin_ot: [] },
+      telemetria: { variables: {}, actualizado: null },
+      actualizado: null,
+    };
+  }
+}
+
 export default function Dashboard() {
   // Detectar si es una TV o tiene bypass explícito en la URL para omitir el login
   const isTvBypass = (() => {
@@ -134,6 +184,7 @@ export default function Dashboard() {
     return (
       params.get('tv') === 'true' ||
       params.get('bypass') === 'true' ||
+      params.get('demo') === '1' ||
       !!params.get('maquina_id') ||
       isSmartTv()
     );
@@ -143,6 +194,7 @@ export default function Dashboard() {
   const [slideIdx, setSlideIdx] = useState(0);
   const [direction, setDirection] = useState(1);
   const [theme, setTheme] = useState('light');
+  const [telemetriaOverride, setTelemetriaOverride] = useState(null);
 
   // Smart TV Focus States
   const [focusZone, setFocusZone] = useState('topbar-nav'); // 'topbar-nav' | 'topbar-actions' | 'slide-content'
@@ -155,7 +207,7 @@ export default function Dashboard() {
   const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
 
   const queryClient = useQueryClient();
-  const { lastEvent, tvConfig: socketConfig } = useSocket();
+  const { lastEvent, configVersion, tvConfig: socketConfig } = useSocket();
 
   // Resolver configuración: Prioridad URL > Socket
   const tvConfig = (() => {
@@ -165,10 +217,9 @@ export default function Dashboard() {
 
     if (urlId) {
       return {
+        ...socketConfig,
         maquina_id: Number(urlId),
-        maquina_nombre: urlNombre || `MÁQUINA ${urlId}`,
-        empresa_id: socketConfig?.empresa_id ?? null,
-        empresa_nombre: socketConfig?.empresa_nombre ?? null
+        maquina_nombre: urlNombre || `MÁQUINA ${urlId}`
       };
     }
     return socketConfig;
@@ -176,8 +227,45 @@ export default function Dashboard() {
 
   const empresa_id = tvConfig?.empresa_id ?? null;
 
+  // Modo demo (?demo=1): data simulada de Node-RED para pulir las vistas
+  const isDemo = (() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('demo') === '1';
+  })();
+  const demoBundle = useDemoMantenimiento(isDemo);
+
   // TV configurada como SUPER CARTELERA (todas las máquinas de ambas empresas)
   const isSuperCartelera = tvConfig?.maquina_id === SUPER_CARTELERA_MAQUINA_ID;
+
+  // Pantallas configuradas desde el panel admin (slides_config de la TV o plantilla de la empresa)
+  const slidesConfig = tvConfig?.slides_config;
+  const configuredScreens = React.useMemo(() => normalizeScreens(slidesConfig), [slidesConfig]);
+  const hasConfiguredScreens = configuredScreens.length > 0;
+
+  // Complemento ADITIVO: pantallas de mantenimiento que se anexan a la rotación
+  // normal sin reemplazarla (ej: TVs de CUREX, empresa 2).
+  const complementoScreens = React.useMemo(() => normalizeComplemento(slidesConfig), [slidesConfig]);
+  const hasComplemento = complementoScreens.length > 0;
+
+  // Pantallas efectivas: las configuradas del admin; en demo sin configuración
+  // se usan las pantallas de ejemplo con las variables de Node-RED.
+  const demoScreens = React.useMemo(() => normalizeScreens({ screens: DEMO_SCREENS }), []);
+  const screens = hasConfiguredScreens ? configuredScreens : isDemo ? demoScreens : [];
+
+  // TV de la empresa MANTENIMIENTO (id = 3): recibe el bundle de KPIs aunque no
+  // tenga pantallas configuradas, para poder mostrar el slide dedicado de OTs.
+  const isMantenimientoEmpresa = Number(empresa_id) === MANTENIMIENTO_EMPRESA_ID;
+
+  const needsMantenimiento = screens.length > 0 || hasComplemento || isMantenimientoEmpresa || isDemo;
+
+  // TV de mantenimiento (empresa 3) o TV con pantallas personalizadas de mantenimiento
+  const isMantenimientoTv =
+    screens.length > 0 ||
+    Number(empresa_id) === 3 ||
+    String(tvConfig?.empresa_nombre || '').toLowerCase().includes('mantenimiento');
+
+  // Forzar actualización rápida en tiempo real (polling cada 5s como respaldo al WebSocket)
+  const usaTelemetria = true;
 
   // TV de MORROCEL (base dedicada): solo producción informativa + información diaria
   const isMorrocelTv = Number(empresa_id) === 1 ||
@@ -188,8 +276,9 @@ export default function Dashboard() {
     if (typeof document !== 'undefined') {
       document.body.classList.toggle('light-theme', theme === 'light');
       document.body.classList.toggle('theme-morrocel', isMorrocelTv);
+      document.body.classList.toggle('theme-mantenimiento', isMantenimientoTv);
     }
-  }, [theme, isMorrocelTv]);
+  }, [theme, isMorrocelTv, isMantenimientoTv]);
 
   const empresaFallback = (() => {
     if (isMorrocelTv) return 'MORROCEL';
@@ -207,16 +296,93 @@ export default function Dashboard() {
   })();
 
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ['dashboard', tvConfig?.maquina_id, empresa_id, isSuperCartelera ? 'super' : 'single'],
-    queryFn: isSuperCartelera ? fetchSuperCarteleraData : () => fetchDashboard(tvConfig?.maquina_id, empresa_id),
-    refetchInterval: 60_000,
-    staleTime: 30_000,
+    queryKey: ['dashboard', tvConfig?.maquina_id, empresa_id, isSuperCartelera ? 'super' : 'single', hasConfiguredScreens, hasComplemento, configVersion],
+    queryFn: async () => {
+      // En demo no se consulta el backend: las pantallas se alimentan con datos simulados
+      if (isDemo) return {};
+      const base = isSuperCartelera
+        ? await fetchSuperCarteleraData()
+        : await fetchDashboard(tvConfig?.maquina_id, empresa_id);
+      if (needsMantenimiento) {
+        // Las pantallas propias de la TV filtran la telemetría por su máquina;
+        // el complemento (ej: CUREX) muestra toda la telemetría de mantenimiento.
+        const maquinaMto = hasConfiguredScreens ? tvConfig?.maquina_id : null;
+        const mantenimiento = await fetchMantenimientoBundle(MANTENIMIENTO_EMPRESA_ID, maquinaMto);
+        return { ...base, mantenimiento };
+      }
+      return base;
+    },
+    refetchInterval: isDemo ? 0 : 5_000,
+    staleTime: 0,
   });
 
+  // Fuente de data de las pantallas de mantenimiento: bundle real o demo con override en tiempo real
+  const rawMantenimiento = isDemo ? demoBundle : data?.mantenimiento;
+  const dataMantenimiento = React.useMemo(() => {
+    if (!rawMantenimiento) return rawMantenimiento;
+    if (!telemetriaOverride) return rawMantenimiento;
+    const { _ts, ...vars } = telemetriaOverride;
+    return {
+      ...rawMantenimiento,
+      telemetria: {
+        ...rawMantenimiento.telemetria,
+        variables: {
+          ...(rawMantenimiento.telemetria?.variables || {}),
+          ...vars,
+        },
+        actualizado: _ts || rawMantenimiento.telemetria?.actualizado,
+      }
+    };
+  }, [rawMantenimiento, telemetriaOverride]);
+
+  // Tensiones críticas de MORROCEL siempre visibles en la topbar de mantenimiento.
+  const tensionesTopbar = React.useMemo(() => {
+    const variables = dataMantenimiento?.telemetria?.variables || {};
+    return ['l12', 'l23', 'l31'].map((fase) => ({
+      label: `L${fase.slice(1)}`,
+      valor: variables[`morrocel_tension_${fase}`]?.valor ?? null,
+    }));
+  }, [dataMantenimiento]);
+
+  // Alimenta el historial rodante que dibuja el sparkline de las cards.
+  useEffect(() => {
+    if (dataMantenimiento?.telemetria?.variables) {
+      registrarTelemetria(dataMantenimiento.telemetria.variables);
+    }
+  }, [dataMantenimiento]);
+
+  // Slides del complemento (aditivo): usan la data de mantenimiento del bundle
+  const complementSlides = complementoScreens.map((screen) => ({
+    id: `cfg-${screen.id}`,
+    label: screen.label,
+    Component: SlideWidgetScreen,
+    props: { screen, data: dataMantenimiento }
+  }));
+
   // Generar slides dinámicamente
-  const filteredSlides = (() => {
+  const baseSlides = (() => {
+    // Modo demo sin pantallas configuradas: rotar las pantallas de ejemplo
+    if (isDemo && !hasConfiguredScreens) {
+      console.log('[DEMO] Rotando pantallas demo:', demoScreens.length, 'con pantallas info:', hasConfiguredScreens, 'slidesConfig:', JSON.stringify(slidesConfig));
+      return demoScreens.map((screen) => ({
+        id: `cfg-${screen.id}`,
+        label: screen.label,
+        Component: SlideWidgetScreen,
+        props: { screen, data: dataMantenimiento }
+      }));
+    }
+
+    // Configuración personalizada desde el panel admin (pantallas de widgets)
+    if (hasConfiguredScreens) {
+      return configuredScreens.map((screen) => ({
+        id: `cfg-${screen.id}`,
+        label: screen.label,
+        Component: SlideWidgetScreen,
+        props: { screen, data: dataMantenimiento }
+      }));
+    }
+
     // CUREX / MORROCEL: rotación por todas las máquinas de MORROCEL + CUREX
-    // (dos slides por máquina: vista general + producción informativa)
     if (isSuperCartelera) {
       const slides = [];
       const pushMachineSlides = (machines, empresaId, ComponentGeneral) => {
@@ -336,17 +502,48 @@ export default function Dashboard() {
     return base;
   })();
 
+  // Slide dedicado automático de OTs activas (abiertas + en proceso) con el
+  // técnico asignado. Se anexa a la rotación de cualquier TV que muestre
+  // contenido de mantenimiento (empresa 3 o TVs con complemento).
+  const mantenimientoSlides = React.useMemo(
+    () =>
+      needsMantenimiento
+          ? [
+              {
+                id: 'mantenimiento-ots',
+                label: 'OTs EN CURSO',
+                Component: SlideMantenimientoOTs,
+                props: { data: dataMantenimiento },
+              },
+            ]
+          : [],
+    [needsMantenimiento, dataMantenimiento]
+  );
+
+  // El complemento de mantenimiento se anexa SIEMPRE al final (aditivo)
+  const filteredSlides = [...baseSlides, ...complementSlides, ...mantenimientoSlides];
+
   /* Invalidar caché y forzar refetch inmediato cuando llega evento WS con pequeño delay preventivo */
   useEffect(() => {
     if (lastEvent) {
       console.log('[Dashboard] Evento real-time recibido:', lastEvent.type);
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
 
-      const timer = setTimeout(() => {
+      if (lastEvent.type === 'telemetria-update' && lastEvent.data?.variables) {
+        setTelemetriaOverride((prev) => ({
+          ...(prev || {}),
+          ...lastEvent.data.variables,
+          _ts: lastEvent.data.ts || new Date().toISOString()
+        }));
         refetch();
-      }, 500);
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] });
 
-      return () => clearTimeout(timer);
+        const timer = setTimeout(() => {
+          refetch();
+        }, 500);
+
+        return () => clearTimeout(timer);
+      }
     }
   }, [lastEvent, queryClient, refetch]);
 
@@ -409,7 +606,7 @@ export default function Dashboard() {
   }, [filteredSlides.length, focusZone]);
 
   const currentSlide = filteredSlides[slideIdx];
-  const activeDuration = SLIDE_DURATION;
+  const activeDuration = Number(tvConfig?.slide_duration_ms) > 0 ? Number(tvConfig.slide_duration_ms) : SLIDE_DURATION;
   const isTimerPaused = isPaused || (isProductionInteracting && isProdInfoSlideId(currentSlide?.id));
 
   // Rotador inteligente con soporte de pausa y duración dinámica
@@ -622,6 +819,8 @@ export default function Dashboard() {
         empresa={tvConfig?.empresa_nombre || empresaFallback}
         empresa_id={empresa_id}
         superCartelera={isSuperCartelera}
+        isMantenimiento={isMantenimientoEmpresa}
+        tensiones={tensionesTopbar}
         focusZone={focusZone}
         focusedIndex={focusedIndex}
         showFocusVisual={showFocusVisual}

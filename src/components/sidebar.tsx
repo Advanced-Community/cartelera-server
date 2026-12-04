@@ -13,7 +13,9 @@ import {
   User as UserIcon,
   Factory,
   Cpu,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Wrench,
+  HardHat
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/components/auth-provider";
@@ -47,14 +49,24 @@ const morrocelMenuItems: MenuItem[] = [
   { name: "Ajustes", href: "/admin/morrocel/settings", icon: Settings, roles: ["admin", "editor", "visor"], companies: ["morrocel"] },
 ];
 
+const mantenimientoMenuItems: MenuItem[] = [
+  { name: "Inicio", href: "/admin/mantenimiento", icon: Home, roles: ["admin", "editor", "operador", "visor"], companies: ["mantenimiento"] },
+  { name: "Órdenes y Solicitudes", href: "/admin/mantenimiento/ordenes", icon: Wrench, roles: ["admin", "editor", "operador", "visor"], companies: ["mantenimiento"] },
+  { name: "Técnicos", href: "/admin/mantenimiento/tecnicos", icon: HardHat, roles: ["admin", "editor", "visor"], companies: ["mantenimiento"] },
+  { name: "Pantallas TV", href: "/admin/mantenimiento/pantallas", icon: LayoutDashboard, roles: ["admin", "editor"], companies: ["mantenimiento"] },
+  { name: "Ajustes", href: "/admin/mantenimiento/ajustes", icon: Settings, roles: ["admin", "editor", "visor"], companies: ["mantenimiento"] },
+];
+
 const companyLabels: Record<CompanyFilter, string> = {
   curex: "CUREX",
   morrocel: "MORROCEL",
+  mantenimiento: "MANTENIMIENTO",
 };
 
 const companyColors: Record<CompanyFilter, string> = {
   curex: "text-orange-400 bg-orange-500/10 border-orange-500/20",
   morrocel: "text-blue-400 bg-blue-500/10 border-blue-500/20",
+  mantenimiento: "text-sky-400 bg-sky-500/10 border-sky-500/20",
 };
 
 const roleLabels: Record<string, string> = {
@@ -73,14 +85,18 @@ export function Sidebar() {
   // For non-admin: show only their company's items
   const menuItems = (() => {
     if (isAdmin) {
-      const merged = [...allMenuItems, ...morrocelMenuItems];
+      const merged = [...allMenuItems, ...morrocelMenuItems, ...mantenimientoMenuItems];
       return merged
         .filter((item) => item.roles.includes(user?.rol ?? ""))
         .filter((item) => item.companies.includes(selectedCompany));
     }
     // Non-admin: show only their company
-    const isMorrocel = user?.empresa?.toLowerCase().includes("morrocel");
-    const items = isMorrocel ? morrocelMenuItems : allMenuItems;
+    const empresa = user?.empresa?.toLowerCase() || "";
+    const items = empresa.includes("morrocel")
+      ? morrocelMenuItems
+      : empresa.includes("mantenimiento")
+      ? mantenimientoMenuItems
+      : allMenuItems;
     return items.filter((item) => item.roles.includes(user?.rol ?? ""));
   })();
 
@@ -95,6 +111,8 @@ export function Sidebar() {
     ? "/admin"
     : user?.empresa?.toLowerCase().includes("morrocel")
     ? "/admin/morrocel"
+    : user?.empresa?.toLowerCase().includes("mantenimiento")
+    ? "/admin/mantenimiento"
     : "/admin";
 
   const empresaLabel = isAdmin
@@ -109,7 +127,9 @@ export function Sidebar() {
         <Link href={logoHref} className="flex items-center gap-4 group">
           <div className="relative">
             <div className="w-11 h-11 bg-zinc-900/50 border border-zinc-800 rounded-xl flex items-center justify-center p-2 shadow-[0_0_15px_rgba(249,115,22,0.15)] group-hover:scale-105 transition-all duration-500">
-              {user?.empresa?.toLowerCase().includes("morrocel") && !isAdmin ? (
+              {(isAdmin && selectedCompany === "mantenimiento") || user?.empresa?.toLowerCase().includes("mantenimiento") ? (
+                <Wrench className="text-brand" size={20} />
+              ) : user?.empresa?.toLowerCase().includes("morrocel") && !isAdmin ? (
                 <Factory className="text-brand" size={20} />
               ) : (
                 <img src="/logo-curex.png" alt="Logo" className="w-full h-full object-contain" style={{ mixBlendMode: 'multiply' }} />
@@ -132,7 +152,7 @@ export function Sidebar() {
       {isAdmin && (
         <div className="px-4 pb-3">
           <div className="flex gap-1 bg-zinc-900/80 p-1 rounded-xl border border-zinc-800/50">
-            {(["curex", "morrocel"] as CompanyFilter[]).map((company) => (
+            {(["curex", "morrocel", "mantenimiento"] as CompanyFilter[]).map((company) => (
               <button
                 key={company}
                 onClick={() => setSelectedCompany(company)}

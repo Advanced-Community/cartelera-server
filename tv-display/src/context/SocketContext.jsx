@@ -27,7 +27,8 @@ export function SocketProvider({ children }) {
   const wasDisconnectedRef = useRef(false);
   const [status, setStatus] = useState(WS_STATUS.CONNECTING);
   const [lastEvent, setLastEvent] = useState(null);
-  const [tvConfig, setTvConfig] = useState({ empresa_id: null, maquina_id: null, maquina_nombre: null });
+  const [configVersion, setConfigVersion] = useState(0);
+  const [tvConfig, setTvConfig] = useState({ empresa_id: null, maquina_id: null, maquina_nombre: null, slides_config: null, slide_duration_ms: 16000 });
 
   // Auto-recarga preventiva si la desconexión se prolonga más de 20 segundos
   useEffect(() => {
@@ -111,12 +112,28 @@ export function SocketProvider({ children }) {
       });
     });
 
+    socket.on('configuracion_actualizada', (data) => {
+      const incoming = data?.config;
+      if (incoming && (incoming.slides_config || incoming.slide_duration_ms)) {
+        setTvConfig((prev) => ({
+          ...prev,
+          ...incoming,
+          empresa_id: incoming.empresa_id ?? prev.empresa_id,
+          maquina_id: incoming.maquina_id ?? prev.maquina_id,
+          maquina_nombre: incoming.maquina_nombre ?? prev.maquina_nombre,
+        }));
+      }
+      setConfigVersion((version) => version + 1);
+      setLastEvent({ type: 'configuracion_actualizada', data, ts: Date.now() });
+    });
+
     /* ─ Domain events ─ */
     const EVENTS = [
       'production-update', 'parada-update', 'velocidad-update', 'info-update',
       'produccion-info-update',
       'morrocel-info-update', 'morrocel-produccion-info-update',
-      'morrocel-produccion-data-update'
+      'morrocel-produccion-data-update',
+      'mantenimiento-update', 'telemetria-update'
     ];
     EVENTS.forEach(evt =>
       socket.on(evt, (data) => setLastEvent({ type: evt, data, ts: Date.now() }))
@@ -129,6 +146,7 @@ export function SocketProvider({ children }) {
     socket: socketRef.current,
     status,
     lastEvent,
+    configVersion,
     tvConfig,
     emit: (event, data) => socketRef.current?.emit(event, data),
   };

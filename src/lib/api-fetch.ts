@@ -3,6 +3,7 @@ import { API_BASE_URL } from "./api-config";
 const EMPRESA_CONTEXT: Record<string, { id: string; nombre: string }> = {
   curex: { id: "2", nombre: "CUREX C.A" },
   morrocel: { id: "1", nombre: "MORROCEL C.A" },
+  mantenimiento: { id: "3", nombre: "MANTENIMIENTO" },
 };
 
 type WindowWithFetchPatch = {
@@ -28,7 +29,7 @@ function patchFetch() {
           ? input.toString()
           : input.url;
 
-    if (!url.startsWith(API_BASE_URL)) {
+    if (typeof url !== "string" || !url.startsWith(API_BASE_URL)) {
       return originalFetch(input, init);
     }
 
@@ -41,10 +42,8 @@ function patchFetch() {
     try {
       const user = JSON.parse(localStorage.getItem("curex_user") || "null");
       if (user?.rol === "admin" && !headers.has("x-empresa-id")) {
-        const company =
-          localStorage.getItem("admin_selected_company") === "morrocel"
-            ? "morrocel"
-            : "curex";
+        const stored = localStorage.getItem("admin_selected_company");
+        const company = stored && Object.prototype.hasOwnProperty.call(EMPRESA_CONTEXT, stored) ? stored : "curex";
         const ctx = EMPRESA_CONTEXT[company];
         headers.set("x-empresa-id", ctx.id);
         headers.set("x-empresa", ctx.nombre);
@@ -53,7 +52,7 @@ function patchFetch() {
       // ignora errores al parsear el usuario almacenado
     }
 
-    return originalFetch(url, { ...init, headers });
+    return originalFetch(input instanceof URL ? url : input, { ...init, headers });
   };
 }
 

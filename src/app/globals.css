@@ -86,6 +86,13 @@
     --brand-dark: 25 82% 50%;
     --ring: 25 90% 58%;
   }
+
+  .theme-mantenimiento {
+    --brand: 199 89% 48%;
+    --brand-light: 199 89% 58%;
+    --brand-dark: 199 89% 38%;
+    --ring: 199 89% 48%;
+  }
 }
 
 @layer base {

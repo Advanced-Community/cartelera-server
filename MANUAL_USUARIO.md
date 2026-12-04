@@ -30,6 +30,16 @@ Sistema de administración de carteleras (TV) industriales para **MORROCEL** y *
    - [Catálogos](#77-catálogos)
 8. [Acceso a las TVs / Carteleras](#8-acceso-a-las-tvs--carteleras)
 9. [Preguntas frecuentes](#9-preguntas-frecuentes)
+10. [Módulo Mantenimiento](#10-módulo-mantenimiento)
+    - [Qué es y cómo entrar](#101-qué-es-y-cómo-entrar)
+    - [Inicio (panel de KPIs)](#102-inicio-panel-de-kpis)
+    - [Órdenes y Solicitudes](#103-órdenes-y-solicitudes)
+    - [Pantallas TV (editor de contenido)](#104-pantallas-tv-editor-de-contenido)
+- [Ajustes e ingesta](#105-ajustes-e-ingesta)
+    - [Telemetría de máquina (IGSA y Curex)](#106-telemetría-de-máquina-igsa-y-curex)
+    - [Catálogo de indicadores](#107-catálogo-de-indicadores)
+    - [Problemas frecuentes](#108-problemas-frecuentes)
+
 
 ---
 
@@ -641,3 +651,272 @@ En la barra superior de la cartelera hay un botón de descarga/instalar. Navegad
 ---
 
 *Documento generado para el Sistema Cartelera Digital — MORROCEL / CUREX.*
+
+
+---
+
+## 10. Módulo Mantenimiento
+
+Módulo transversal para la empresa **MANTENIMIENTO** (`empresa_id = 3`). Consume los datos que
+envía el ERP (SYSMAN) a través del endpoint público de ingesta, guarda todo en MySQL como fuente
+de verdad y permite decidir, desde el admin, qué indicadores muestra cada TV y en qué formato.
+
+### 10.1 Qué es y cómo entrar
+
+El menú lateral de Mantenimiento tiene cuatro secciones:
+
+- **Inicio** — panel de KPIs del mes.
+- **Órdenes y Solicitudes** — gestión operativa (CRUD).
+- **Pantallas TV** — editor de contenido de las TVs.
+- **Ajustes** — filtros de ingesta y contrato con el ERP.
+
+Los permisos son los de siempre: `admin` y `editor` gestionan, `operador` crea y edita,
+`visor` solo consulta. El editor de contenido de TVs es solo para `admin` y `editor`.
+
+### 10.2 Inicio (panel de KPIs)
+
+El Inicio resume el mes en curso con una sola consulta al bundle público:
+
+- **OTs Abiertas** (abierta + en progreso + en espera).
+- **Horas de Detención** del mes.
+- **Cerradas (mes)** y **Antigüedad Media** de las abiertas.
+- **Mix de intervención**: porcentaje de preventivo frente a correctivo.
+- **Equipos con más OTs** del mes (ranking).
+- Listas de **OTs abiertas** y **solicitudes sin OT**.
+
+Son los mismos valores que consumen las TVs, por lo que lo que se ve aquí es exactamente lo que
+se verá en la cartelera.
+
+### 10.3 Órdenes y Solicitudes
+
+CRUD completo del módulo:
+
+- **Filtros**: estado, tipo y equipo (se aplican con el botón *Aplicar*).
+- **Alta / Edición**: equipo, código OT, descripción, tipo (correctivo, preventivo, predictivo),
+  prioridad (baja, media, alta, crítica), estado, reportada por, fecha de reporte, fecha de inicio,
+  fecha de fin y horas de detención.
+- **Cierre**: al pasar a estado `cerrada` se informa fecha de fin y horas; la TV se actualiza al
+  instante.
+- **Borrado**: disponible para `admin` y `editor`.
+
+El botón *Actualizar* vuelve a consultar el bundle y las órdenes.
+
+### 10.4 Pantallas TV (editor de contenido)
+
+Esta es la pantalla clave: define el contenido de cada cartelera.
+
+1. **Destino**: elige *Plantilla general* (se aplica a las TVs de mantenimiento que no tengan
+   configuración propia) o una TV concreta por UID. La configuración de una TV siempre tiene
+   prioridad sobre la plantilla general.
+2. **Duración por pantalla**: de 5 a 60 segundos (por defecto 16 s).
+3. **Pantallas**: crea, renombra, reordena (flechas) y elimina pantallas. Cada pantalla tiene un
+   *layout* que define cuántos indicadores caben.
+4. **Indicadores**: agrega los KPIs que desees. El selector agrupa los indicadores por *grupo*
+   (Órdenes de Trabajo, Telemetría IGSA, Eléctricas Curex, Temperaturas Curex), solo ofrece los que
+   todavía no están en esa pantalla y respeta el límite del layout. Por cada indicador eliges el
+   **formato** y, si es un medidor, la **meta**. Cada tarjeta muestra un *esquema* con la rejilla que
+   se verá en la TV.
+5. **Guardar y enviar**: el botón queda activo solo si hay cambios. Al guardar, el API notifica a la
+   TV por socket; no hace falta reiniciar la cartelera.
+6. **Vista previa en vivo**: al seleccionar una TV aparece un iframe con la cartelera real
+   (puerto 5173 en desarrollo). La vista previa refleja lo que está **guardado**.
+
+Layouts disponibles:
+
+| Layout | Descripción | Indicadores |
+| --- | --- | --- |
+| HUD Resumen | 1 indicador grande + 2 mini KPIs | 3 |
+| Rejilla 2x2 | 4 indicadores del mismo tamaño | 4 |
+| Rejilla 3x2 | 6 indicadores del mismo tamaño | 6 |
+| Tabla | 1 indicador tipo tabla a pantalla completa | 1 |
+
+**Complemento en TVs de CUREX.** Las TVs de CUREX (empresa 2) muestran, además de su rotación de
+producción habitual, las 6 pantallas de mantenimiento **al final** de la rotación. Es un complemento
+**aditivo**: no reemplaza la configuración propia de la TV (que sigue teniendo prioridad). Se define
+en la clave `complemento` de la plantilla de la empresa (migración
+`013_mantenimiento_complemento_curex.sql`) y se aplica a todas las TVs de CUREX de forma automática.
+La telemetría del complemento muestra todas las máquinas de mantenimiento (no se filtra por la
+máquina de producción de la TV).
+
+### 10.5 Ajustes e ingesta
+
+**Filtros de ingesta (solo admin).** Antes de que un dato llegue a la base se descartan los equipos
+y usuarios que estén en las listas de exclusión:
+
+- **Equipos excluidos** (clave `CORRECTIVOS.EQU` del ERP).
+- **Usuarios excluidos** (`Reportada_Por`).
+
+Se agregan escribiendo el nombre en mayúsculas y presionando *Agregar*. Para quitar uno,
+presiona la **X** a la derecha del nombre: la exclusión deja de aplicarse en la siguiente
+llegada del ERP (las OTs ya cargadas no se borran).
+
+**Contrato con el ERP.** El ERP envía lotes a:
+
+```
+POST /api/public/mantenimiento/ingest
+x-ingest-token: <INGEST_TOKEN>
+Content-Type: application/json
+```
+
+```json
+{
+  "lista_solicitudes": [
+    { "equipo": "EXTRUSORA_1", "descripcion": "Cambio de husillo",
+      "tipo": "correctivo", "prioridad": "alta", "reportada_por": "JGIL",
+      "fecha_reporte": "2026-09-28 08:00:00" }
+  ],
+  "lista_ots": [
+    { "codigo_ot": "OT-1234", "equipo": "EXTRUSORA_1",
+      "estado": "en_progreso", "horas_detencion": 3.5 }
+  ],
+  "lista_preventivos": [
+    { "codigo_ot": "PM-001", "equipo": "EXTRUSORA_1", "progreso": 40 }
+  ]
+}
+```
+
+El token se define en el `.env` del API como `INGEST_TOKEN`. Si la variable no existe, la ruta
+responde **503** y rechaza cualquier payload (no se aceptan escrituras anónimas). Cada lote se
+procesa en una transacción única: un registro inválido revierte el lote completo, para no dejar
+datos a medias.
+
+La ingesta de **telemetría de máquina** (velocidad y temperatura del IGSA) usa otra ruta con el mismo
+token; se documenta en la sección 10.6.
+
+### 10.6 Telemetría de máquina (IGSA y Curex)
+
+Muestra en la TV el **último valor recibido** de ocho variables repartidas en dos máquinas
+(`VAMP255` y `CUREX`), sin guardar histórico:
+
+| Indicador (widget) | Variable | Origen | Máquina | Unidad |
+| --- | --- | --- | --- | --- |
+| Velocidad | `velocidad_rpm` | topic MQTT `IGSA/rpm` (Modbus HR 1030) | VAMP255 | rpm |
+| Temp. Refrigerante | `temp_refrigerante` | topic MQTT `IGSA/cooltemp` (Modbus HR 1025) | VAMP255 | °C |
+| kVA Curex | `curex_kva` | topic MQTT `secrxkva` (SCADA `SE_Curex.VAI`) | CUREX | kVA |
+| Tensión L-L | `curex_tension_ll` | topic MQTT `secrxvl` (SCADA `SE_Curex.VI123`) | CUREX | V |
+| Tensión L-N | `curex_tension_ln` | topic MQTT `secrxvf` (SCADA `SE_Curex.VI`) | CUREX | V |
+| Frecuencia | `curex_frecuencia` | topic MQTT `secrxfrec` (SCADA `SE_Curex.HZI`) | CUREX | Hz |
+| Temp. Galpón | `curex_temp_galpon` | link desde *Galpon_Curex* (ZZ Ingenieros `Temp5`) | CUREX | °C |
+| Temp. Agua Helada | `temp_agua_helada` | topic MQTT `TAH/temp` | CUREX | °C |
+
+**Cómo llega el dato.** El IGSA publica en el broker MQTT de planta cada 5 s; el SCADA Curex publica
+los topics `secrx*` cada 5–10 s (pestaña *S/E Curex* de `flujos_nodered.json`, que debe estar
+**habilitada** — si faltan los valores eléctricos, revisa eso primero); y *Galpon_Curex* consulta
+`Temp5` a ZZ Ingenieros cada 5 min. El flujo de telemetría escucha el broker con topic `#`, filtra
+solo los topics del catálogo, agrupa las lecturas en un lote de 30 s y las envía al API indicando la
+**máquina de cada lectura** (`VAMP255` o `CUREX`), que sobrescribe el último valor por variable. La
+TV nunca consulta MQTT ni InfluxDB: solo lee el bundle público.
+
+**Flujo Node-RED.** El archivo `flujo_telemetria_nodered.json` (en la raíz del proyecto) es un flujo
+independiente con un solo tab, *Telemetría Cartelera*. Para instalarlo:
+
+1. En Node-RED, *Menú → Importar → Clipboard*, pega el contenido del archivo y presiona *Importar*.
+   Esto **agrega** el flujo; no modifica los flujos existentes. Si ya existe un tab de telemetría
+   anterior, elimínalo primero para evitar duplicados.
+2. Define estas variables de entorno en Node-RED (ajustes del nodo `mqtt-broker` o del file
+   `flows_cred.json`):
+
+   | Variable | Valor |
+   | --- | --- |
+   | `TELEMETRY_URL` | `http://<servidor-api>:8000/api/public/mantenimiento/telemetria` |
+   | `TELEMETRY_TOKEN` | el mismo valor que `INGEST_TOKEN` del `.env` del API |
+   | `TELEMETRY_MACHINE` | `VAMP255` (por defecto) |
+   | `TELEMETRY_MACHINE_CUREX` | `CUREX` (por defecto) |
+
+3. Verifica el broker: el flujo apunta a `192.168.4.190:1883`. Si cambia la IP del broker, edita el
+   nodo *MQTT Planta*.
+4. *Deploy*. El nodo *resultado ingesta* muestra `aceptadas` / `descartadas` en la sidebar.
+
+Las máquinas `VAMP255` y `CUREX` se crean con la migración
+`api-server/migrations/011_telemetria_curex.sql` (empresa Mantenimiento); sin esa fila la API
+**descarta** las lecturas de la máquina inexistente.
+
+**Contrato de ingesta de telemetría.**
+
+```
+POST /api/public/mantenimiento/telemetria
+x-ingest-token: <INGEST_TOKEN>
+Content-Type: application/json
+```
+
+```json
+{
+  "maquina": "VAMP255",
+  "lecturas": [
+    { "maquina": "VAMP255", "variable": "IGSA/rpm",     "valor": 45.2 },
+    { "maquina": "VAMP255", "variable": "IGSA/cooltemp","valor": 31.7 },
+    { "maquina": "CUREX",   "variable": "secrxkva",     "valor": 240.5 },
+    { "maquina": "CUREX",   "variable": "Temp5",        "valor": 24.4 }
+  ]
+}
+```
+
+Se acepta el topic MQTT completo, el nombre canónico (`velocidad_rpm`, `curex_kva`, …) o el alias
+corto (`rpm`, `cooltemp`, `secrxkva`, `TAH/temp`, `Temp5`). La máquina puede indicarse por nombre o
+por id, en el lote o **en cada lectura** (lo de la lectura tiene prioridad). Máximo 200 lecturas por
+lote. Una lectura con valor no numérico, una variable desconocida o una máquina inexistente se
+**descarta** y se informa en la respuesta; el resto del lote se guarda.
+
+**Umbrales y alertas.** En *Ajustes → Telemetría* eliges la máquina (`VAMP255` o `CUREX`) y defines,
+por variable, el mínimo, el máximo y si la alerta está **activa**. Con la alerta activa, la TV pinta
+el número y la etiqueta en rojo y marca *fuera de rango* cuando la lectura queda fuera del intervalo.
+El valor *Sin lectura* aparece mientras la máquina no haya enviado datos (por ejemplo, si el flujo
+está detenido). Los umbrales por defecto de Curex replican la banda verde del dashboard *Monitor-One*
+y llegan creados con la migración 011 (`activa = 1`).
+
+Cada TV muestra la telemetría de **la máquina que tiene asignada**, no la de otra: así, varias TVs de
+Mantenimiento pueden mostrar máquinas distintas.
+
+### 10.7 Catálogo de indicadores
+
+| Indicador | Grupo | Formatos |
+| --- | --- | --- |
+| OTs Abiertas | Órdenes de Trabajo | Número grande, Tarjeta, Medidor |
+| OTs en Progreso | Órdenes de Trabajo | Número grande, Tarjeta, Medidor |
+| OTs en Espera | Órdenes de Trabajo | Número grande, Tarjeta |
+| OTs Cerradas (mes) | Órdenes de Trabajo | Número grande, Tarjeta |
+| Antigüedad Media OTs | Órdenes de Trabajo | Número grande, Tarjeta, Medidor |
+| Horas de Detención | Órdenes de Trabajo | Número grande, Tarjeta, Medidor |
+| Ratio Preventivo/Correctivo | Órdenes de Trabajo | Donut, Tarjeta |
+| Top Equipos por OTs | Órdenes de Trabajo | Barras, Tabla |
+| Top Equipos por Horas | Órdenes de Trabajo | Barras, Tabla |
+| Lista de OTs Abiertas | Órdenes de Trabajo | Tabla |
+| Solicitudes sin OT | Órdenes de Trabajo | Tabla |
+| OTs por Día | Órdenes de Trabajo | Línea |
+| Velocidad | Telemetría IGSA | Número grande, Tarjeta, Medidor |
+| Temp. Refrigerante | Telemetría IGSA | Número grande, Tarjeta, Medidor |
+| kVA Curex | Eléctricas Curex | Número grande, Tarjeta, Medidor |
+| Tensión L-L | Eléctricas Curex | Número grande, Tarjeta, Medidor |
+| Tensión L-N | Eléctricas Curex | Número grande, Tarjeta, Medidor |
+| Frecuencia | Eléctricas Curex | Número grande, Tarjeta, Medidor |
+| Temp. Galpón | Temperaturas Curex | Número grande, Tarjeta, Medidor |
+| Temp. Agua Helada | Temperaturas Curex | Número grande, Tarjeta, Medidor |
+
+El **grupo** organiza el selector de indicadores del editor (10.4) en secciones. Los ocho
+indicadores de **telemetría** (Velocidad, Temp. Refrigerante y los seis de Curex) dependen de la
+máquina asignada a la TV y se alarman según los umbrales configurados (ver 10.6).
+
+El catálogo vive en el código (`api-server/utils/mantenimiento.constants.js`) y lo consumen tanto
+el admin como la TV, de modo que no pueden desincronizarse.
+
+### 10.8 Problemas frecuentes
+
+- **La TV no cambia tras guardar**: confirma que presionaste *Guardar y enviar* y que la TV está
+  conectada (estado *online*). Una TV desconectada recibe la configuración al volver a conectarse.
+- **La pantalla sale vacía**: la TV cae al contenido anterior cuando no hay pantallas configuradas.
+  Agrega al menos un indicador a la primera pantalla.
+- **La ingesta responde 503**: falta `INGEST_TOKEN` en el `.env` del API.
+- **La ingesta responde 401**: el `x-ingest-token` no coincide con el configurado.
+- **Faltan datos de un equipo o usuario**: probablemente está en las listas de exclusión de
+  *Ajustes*.
+- **El panel Inicio sale vacío**: la tabla `solicitudes_mantenimiento` está vacía; ejecuta la
+  migración `api-server/migrations/009_mantenimiento.sql` y luego envía un lote de prueba.
+- **La TV muestra *Sin lectura* en la telemetría**: el flujo de Node-RED no está desplegado, no tiene
+  `TELEMETRY_TOKEN` definido, o la máquina de la TV no coincide con la que envía el flujo. Revisa el
+  nodo *resultado ingesta* y que el `maquina` del lote sea `VAMP255`.
+- **La ingesta de telemetría responde 503**: falta `INGEST_TOKEN` en el `.env` del API.
+- **La alerta no se enciende**: revisa que la casilla *Alerta en TV* esté activa y que la lectura sea
+  realmente menor que el mínimo o mayor que el máximo. Con la alerta apagada, el bundle informa
+  `fuera_de_rango: null` y la TV nunca marca el widget.
+- **El valor en la TV no cambia**: la TV refresca el bundle cada 15 s cuando detecta un widget de
+  telemetría; si el flujo envía lotes, la lectura nueva aparece en menos de un minuto.

@@ -67,11 +67,7 @@ class TvService {
 
     // Notificar a la TV vía Socket si está conectada
     const { notifyTvUpdate } = require('../socket');
-    notifyTvUpdate(tvActualizada.uid, {
-      empresa_id: tvActualizada.empresa_id,
-      maquina_id: tvActualizada.maquina_id,
-      maquina_nombre: tvActualizada.maquina_nombre
-    });
+    notifyTvUpdate(tvActualizada.uid, await this._notifyConfig(tvActualizada));
 
     return tvActualizada;
   }
@@ -104,13 +100,34 @@ class TvService {
     const tvActualizada = await tvRepository.findById(id);
 
     const { notifyTvUpdate } = require('../socket');
-    notifyTvUpdate(tvActualizada.uid, {
-      empresa_id: tvActualizada.empresa_id,
-      maquina_id: tvActualizada.maquina_id,
-      maquina_nombre: tvActualizada.maquina_nombre
-    });
+    notifyTvUpdate(tvActualizada.uid, await this._notifyConfig(tvActualizada));
 
     return tvActualizada;
+  }
+
+  /**
+   * Config efectiva que recibe la TV vía socket (tv:config).
+   * slides_config resuelto con la plantilla de la empresa.
+   */
+  async _notifyConfig(tvActualizada) {
+    const config = await tvRepository.getConfigByUid(tvActualizada.uid);
+    if (config) {
+      return {
+        empresa_id: config.empresa_id,
+        empresa_nombre: config.empresa_nombre,
+        maquina_id: config.maquina_id,
+        maquina_nombre: config.maquina_nombre,
+        slides_config: config.slides_config,
+        slide_duration_ms: config.slide_duration_ms
+      };
+    }
+    return {
+      empresa_id: tvActualizada.empresa_id,
+      maquina_id: tvActualizada.maquina_id,
+      maquina_nombre: tvActualizada.maquina_nombre,
+      slides_config: null,
+      slide_duration_ms: 16000
+    };
   }
 }
 

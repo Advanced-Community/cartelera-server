@@ -3,23 +3,33 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import { useAuth } from "@/components/auth-provider";
 
-export type CompanyFilter = "curex" | "morrocel";
+export type CompanyFilter = "curex" | "morrocel" | "mantenimiento";
 
 interface CompanyContextType {
   selectedCompany: CompanyFilter;
   setSelectedCompany: (company: CompanyFilter) => void;
   isAdmin: boolean;
-  /** Returns the empresa_id to pass to API calls. 2 = CUREX, 1 = MORROCEL */
+  /** Returns the empresa_id to pass to API calls. 2 = CUREX, 1 = MORROCEL, 3 = MANTENIMIENTO */
   getEmpresaId: () => number;
-  /** Returns the API prefix for Morrocel routes: "" for curex, "morrocel/" for morrocel */
+  /** Returns the API prefix for Morrocel routes: "" for curex/mantenimiento, "morrocel/" for morrocel */
   getApiPrefix: (company?: CompanyFilter) => string;
 }
 
 const CompanyContext = createContext<CompanyContextType | undefined>(undefined);
 
+const COMPANY_IDS: Record<CompanyFilter, number> = {
+  curex: 2,
+  morrocel: 1,
+  mantenimiento: 3,
+};
+
+export const COMPANY_FILTERS: CompanyFilter[] = ["curex", "morrocel", "mantenimiento"];
+
 function getStoredCompany(companyName: string | undefined): CompanyFilter {
   if (!companyName) return "curex";
-  if (companyName.toLowerCase().includes("morrocel")) return "morrocel";
+  const lower = companyName.toLowerCase();
+  if (lower.includes("morrocel")) return "morrocel";
+  if (lower.includes("mantenimiento")) return "mantenimiento";
   return "curex";
 }
 
@@ -33,7 +43,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isAdmin) {
       const stored = localStorage.getItem("admin_selected_company") as CompanyFilter | null;
-      if (stored && ["curex", "morrocel"].includes(stored)) {
+      if (stored && COMPANY_FILTERS.includes(stored)) {
         setSelectedCompanyState(stored);
       } else {
         setSelectedCompanyState("curex");
@@ -50,7 +60,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   }, [isAdmin]);
 
   const getEmpresaId = useCallback((): number => {
-    return selectedCompany === "curex" ? 2 : 1;
+    return COMPANY_IDS[selectedCompany] ?? 2;
   }, [selectedCompany]);
 
   const getApiPrefix = useCallback((company?: CompanyFilter): string => {

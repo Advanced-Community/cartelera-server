@@ -45,6 +45,8 @@ function initSocket(httpServer) {
           empresa_id: empresa_id ? Number(empresa_id) : null
         });
 
+        socket.empresa_id = result.config?.empresa_id ?? (empresa_id ? Number(empresa_id) : null);
+
         // Enviar configuración a la TV (qué empresa y máquina debe mostrar)
         socket.emit('tv:config', result.config);
 
@@ -94,6 +96,18 @@ function notifyTvUpdate(uid, config) {
     targetSocket.emit('tv:config', config);
     console.log(`  [WS] Configuración enviada a TV: ${uid}`);
   }
+  _io.emit('configuracion_actualizada', { uid, config });
 }
 
-module.exports = { initSocket, getIO, notifyTvUpdate };
+/**
+ * Devuelve los sockets conectados que pertenecen a una empresa.
+ */
+function getSocketsByEmpresa(empresa_id) {
+  if (!_io || empresa_id === null || empresa_id === undefined) return [];
+  const objetivo = Number(empresa_id);
+  return Array.from(_io.sockets.sockets.values()).filter(
+    (socket) => Number(socket.empresa_id) === objetivo
+  );
+}
+
+module.exports = { initSocket, getIO, notifyTvUpdate, getSocketsByEmpresa };

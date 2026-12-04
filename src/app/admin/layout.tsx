@@ -32,14 +32,13 @@ function AdminLayoutInner({
   // Dynamic theme based on selected company (admin) or user's company
   useEffect(() => {
     if (isAdmin) {
-      if (selectedCompany === "morrocel") {
-        setThemeClass("theme-morrocel");
-      } else {
-        setThemeClass("theme-curex");
-      }
+      setThemeClass(`theme-${selectedCompany}`);
     } else if (user) {
-      if (user.empresa?.toLowerCase().includes("morrocel")) {
+      const empresa = user.empresa?.toLowerCase() || "";
+      if (empresa.includes("morrocel")) {
         setThemeClass("theme-morrocel");
+      } else if (empresa.includes("mantenimiento")) {
+        setThemeClass("theme-mantenimiento");
       } else {
         setThemeClass("theme-curex");
       }
@@ -61,7 +60,13 @@ function AdminLayoutInner({
     );
   }
 
-  if (!isAuthenticated) return null;
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-300">
+        <span className="text-[10px] font-black uppercase tracking-[0.35em]">Redirigiendo...</span>
+      </div>
+    );
+  }
 
   return (
     <div className={`flex min-h-screen bg-background relative transition-colors duration-500 ${themeClass} ${manrope.className}`}>

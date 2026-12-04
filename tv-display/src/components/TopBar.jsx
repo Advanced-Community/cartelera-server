@@ -1,7 +1,18 @@
 import React from 'react';
-import { Sun, Moon, Maximize, Minimize, Download, Factory } from 'lucide-react';
+import { Sun, Moon, Maximize, Minimize, Download } from 'lucide-react';
 
-export default function TopBar({ slides, current, onSelect, theme, toggleTheme, maquina, empresa, empresa_id, focusZone, focusedIndex, showFocusVisual, superCartelera }) {
+const nivelTension = (valor) => {
+  if (valor === null || valor === undefined || Number.isNaN(Number(valor))) return 'sin';
+  const n = Number(valor);
+  return n >= 13524 && n <= 14076 ? 'ok' : 'danger';
+};
+
+const formatTension = (valor) =>
+  valor === null || valor === undefined || Number.isNaN(Number(valor))
+    ? '---'
+    : Number(valor).toLocaleString('es-VE', { maximumFractionDigits: 0 });
+
+export default function TopBar({ slides, current, onSelect, theme, toggleTheme, maquina, empresa, empresa_id, focusZone, focusedIndex, showFocusVisual, superCartelera, isMantenimiento, tensiones }) {
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [deferredPrompt, setDeferredPrompt] = React.useState(null);
 
@@ -49,10 +60,25 @@ export default function TopBar({ slides, current, onSelect, theme, toggleTheme, 
   const iconBtnClass = (focused) =>
     `tv-topbar__icon-btn${focused ? '        tv-focused' : ''}`;
 
+  const mostrarTensiones = isMantenimiento && Array.isArray(tensiones) && tensiones.length > 0;
+
   return (
-    <header className="tv-topbar">
+    <header className={`tv-topbar${isMantenimiento ? ' tv-topbar--mantenimiento' : ''}`}>
       <div className="tv-topbar__brand">
-        {superCartelera ? (
+        {mostrarTensiones ? (
+          <div className="tv-topbar__tensiones" aria-label="Tensiones de línea 12, 23 y 31">
+            {tensiones.map((t) => {
+              const nivel = nivelTension(t.valor);
+              return (
+                <span key={t.label} className={`tv-topbar__tension tv-topbar__tension--${nivel}`}>
+                  <em>{t.label}</em>
+                  <strong>{formatTension(t.valor)}</strong>
+                  <small>V</small>
+                </span>
+              );
+            })}
+          </div>
+        ) : superCartelera ? (
           <div className="tv-topbar__brand--both">
             <img src="/logo-curex.png" alt="Curex" className="tv-topbar__logo" />
             <span className="tv-topbar__brand-divider" />

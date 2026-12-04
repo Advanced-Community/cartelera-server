@@ -47,9 +47,14 @@ interface TV {
   estado_conexion: 'online' | 'offline' | 'mantenimiento';
   maquina_id: number | null;
   maquina_nombre: string | null;
+  slides_config?: unknown;
+  slide_duration_ms?: number;
   last_sync: string;
   created_at: string;
 }
+
+const MAINTENANCE_VALUE = "__mantenimiento__";
+const MAINTENANCE_EMPRESA_ID = 3;
 
 export function TvDashboard() {
   const { user } = useAuth();
@@ -61,6 +66,11 @@ export function TvDashboard() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTv, setEditingTv] = useState<TV | null>(null);
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const canAssignMaintenance =
+    isAdmin ||
+    String(currentUser?.empresa || user?.empresa || "")
+      .toLowerCase()
+      .includes("mantenimiento");
 
   const [formData, setFormData] = useState({
     empresa_id: "" as string | number,
@@ -155,6 +165,9 @@ export function TvDashboard() {
 
   const handleOpenModal = (tv?: TV) => {
     if (tv) {
+      const isMaintenanceTv =
+        Number(tv.empresa_id) === MAINTENANCE_EMPRESA_ID &&
+        (tv.maquina_id === null || tv.maquina_id === undefined);
       setEditingTv(tv);
       setFormData({
         empresa_id: tv.empresa_id ?? "",
@@ -162,11 +175,13 @@ export function TvDashboard() {
         informacion: tv.informacion,
         ip_address: tv.ip_address,
         estado_conexion: tv.estado_conexion,
-        maquina_id: tv.maquina_id === -1
-          ? "-1"
-          : tv.maquina_id
-            ? `${tv.empresa_id}:${tv.maquina_id}`
-            : "",
+        maquina_id: isMaintenanceTv
+          ? MAINTENANCE_VALUE
+          : tv.maquina_id === -1
+            ? "-1"
+            : tv.maquina_id
+              ? `${tv.empresa_id}:${tv.maquina_id}`
+              : "",
       });
     } else {
       setEditingTv(null);
@@ -176,7 +191,10 @@ export function TvDashboard() {
         informacion: "",
         ip_address: "",
         estado_conexion: "offline",
-        maquina_id: "",
+        maquina_id:
+          canAssignMaintenance && Number(currentUser?.empresa_id) === MAINTENANCE_EMPRESA_ID
+            ? MAINTENANCE_VALUE
+            : "",
       });
     }
     setIsModalOpen(true);
@@ -192,16 +210,43 @@ export function TvDashboard() {
 
     try {
       const maquinaValue = String(formData.maquina_id);
+      const isMaintenance = maquinaValue === MAINTENANCE_VALUE;
+      const wasMaintenance = Boolean(
+        editingTv &&
+          Number(editingTv.empresa_id) === MAINTENANCE_EMPRESA_ID &&
+          (editingTv.maquina_id === null || editingTv.maquina_id === undefined)
+      );
       let maquinaPayload: number | null = null;
       let empresaPayload = formData.empresa_id;
+      let departamentoPayload = formData.departamento_id;
+      let slidesPayload: unknown;
+      let durationPayload: number | undefined;
 
-      if (maquinaValue === "-1") {
-        maquinaPayload = -1;
-      } else if (maquinaValue !== "") {
-        const [empStr, midStr] = maquinaValue.split(":");
-        maquinaPayload = Number(midStr);
-        // Admin: la TV adopta la empresa de la máquina (puede ser MORROCEL o CUREX)
-        if (isAdmin && empStr) empresaPayload = Number(empStr);
+      if (isMaintenance) {
+        maquinaPayload = null;
+        empresaPayload = MAINTENANCE_EMPRESA_ID;
+        if (!wasMaintenance) {
+          const maintenanceTv = tvs.find((tv) => tv.uid === "TV-MANTENIMIENTO");
+          departamentoPayload = maintenanceTv?.departamento_id || departamentoPayload;
+          slidesPayload = maintenanceTv?.slides_config ?? null;
+          durationPayload = maintenanceTv?.slide_duration_ms ?? 16000;
+        }
+      } else {
+        if (maquinaValue === "-1") {
+          maquinaPayload = -1;
+        } else if (maquinaValue !== "") {
+          const [empStr, midStr] = maquinaValue.split(":");
+          maquinaPayload = Number(midStr);
+          // Admin: la TV adopta la empresa de la máquina (puede ser MORROCEL o CUREX)
+          if (isAdmin && empStr) empresaPayload = Number(empStr);
+        }
+
+        if (wasMaintenance) {
+          slidesPayload = null;
+          if (maquinaValue === "") {
+            empresaPayload = currentUser?.empresa_id || formData.empresa_id;
+          }
+        }
       }
 
       const res = await fetch(url, {
@@ -213,7 +258,10 @@ export function TvDashboard() {
         body: JSON.stringify({
           ...formData,
           empresa_id: empresaPayload,
-          maquina_id: maquinaPayload
+          departamento_id: departamentoPayload,
+          maquina_id: maquinaPayload,
+          ...(slidesPayload !== undefined ? { slides_config: slidesPayload } : {}),
+          ...(durationPayload !== undefined ? { slide_duration_ms: durationPayload } : {}),
         }),
       });
       const data = await res.json();
@@ -227,9 +275,16 @@ export function TvDashboard() {
           setSelectedTv({
             ...selectedTv,
             ...formData,
+            empresa: isMaintenance ? "MANTENIMIENTO" : selectedTv.empresa,
             empresa_id: empresaPayload,
             maquina_id: maquinaPayload,
-            maquina_nombre: maquinaValue === "-1" ? "CUREX / MORROCEL" : selectedMachine ? selectedMachine.name : null
+            maquina_nombre: isMaintenance
+              ? "MANTENIMIENTO"
+              : maquinaValue === "-1"
+                ? "CUREX / MORROCEL"
+                : selectedMachine
+                  ? selectedMachine.name
+                  : null
           } as any);
         }
         fetchTvs();
@@ -486,6 +541,7 @@ export function TvDashboard() {
                   <p className="text-[10px] font-black text-brand uppercase">
                     {(() => {
                       const mv = String(formData.maquina_id);
+                      if (mv === MAINTENANCE_VALUE) return "MANTENIMIENTO";
                       if (mv === "-1") return "Ambas (Super Cartelera)";
                       const sel = machines.find(m => `${m.empresa_id}:${m.id}` === mv);
                       if (sel?.empresa_nombre) return sel.empresa_nombre;
@@ -496,7 +552,9 @@ export function TvDashboard() {
                 </div>
                 <div className="space-y-1 p-2.5 bg-muted/50 dark:bg-white/5 border border-zinc-200 dark:border-white/10 rounded-lg">
                   <label className="text-[8px] font-black text-muted-foreground uppercase tracking-widest block mb-0.5">Depto. Operativo</label>
-                  <p className="text-[10px] font-black text-foreground dark:text-white uppercase">Producción</p>
+                  <p className="text-[10px] font-black text-foreground dark:text-white uppercase">
+                    {String(formData.maquina_id) === MAINTENANCE_VALUE ? "MANTENIMIENTO" : "Producción"}
+                  </p>
                 </div>
               </div>
 
@@ -532,10 +590,24 @@ export function TvDashboard() {
                 <select
                   className="w-full bg-background dark:bg-zinc-950 border border-zinc-200 dark:border-white/10 h-10 rounded-lg px-4 text-xs text-foreground dark:text-white focus:outline-none focus:border-brand/50 appearance-none cursor-pointer"
                   value={formData.maquina_id}
-                  onChange={(e) => setFormData({ ...formData, maquina_id: e.target.value })}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setFormData({
+                      ...formData,
+                      maquina_id: value,
+                      ...(value === MAINTENANCE_VALUE
+                        ? { empresa_id: MAINTENANCE_EMPRESA_ID }
+                        : {}),
+                    });
+                  }}
                 >
                   <option value="" className="bg-background dark:bg-zinc-900 text-foreground dark:text-white">General</option>
                   <option value="-1" className="bg-background dark:bg-zinc-900 text-foreground dark:text-white">CUREX / MORROCEL</option>
+                  {canAssignMaintenance && (
+                    <option value={MAINTENANCE_VALUE} className="bg-background dark:bg-zinc-900 text-foreground dark:text-white">
+                      MANTENIMIENTO (PANEL INDUSTRIAL)
+                    </option>
+                  )}
                   {isAdmin ? (
                     <>
                       {[2, 1].map(emp => {

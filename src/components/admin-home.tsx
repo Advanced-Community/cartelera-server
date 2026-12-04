@@ -14,7 +14,9 @@ import {
   Factory,
   Cpu,
   Wifi,
-  LayoutDashboard
+  LayoutDashboard,
+  Wrench,
+  HardHat
 } from "lucide-react";
 import { useAuth } from "@/components/auth-provider";
 import { useCompany, type CompanyFilter } from "@/contexts/company-context";
@@ -81,6 +83,23 @@ const accentThemes: Record<CompanyFilter, AccentTheme> = {
     indexText: "text-[#c4ae7e]/40 group-hover:text-[#c4ae7e]",
     borderHover: "group-hover:border-[#c4ae7e]/50",
     ring: "group-hover:ring-4 group-hover:ring-[#c4ae7e]/15",
+  },
+  mantenimiento: {
+    label: "MANTENIMIENTO",
+    short: "MANTENIMIENTO",
+    code: "EMP - 03",
+    iconText: "text-sky-500",
+    iconBg: "bg-sky-500/10",
+    iconBorder: "border-sky-500/25",
+    chipBg: "bg-sky-500/10",
+    chipBorder: "border-sky-500/25",
+    chipText: "text-sky-600 dark:text-sky-400",
+    dot: "bg-sky-500",
+    blob: "from-sky-500/20",
+    glow: "group-hover:shadow-[0_24px_70px_-24px_rgba(14,165,233,0.45)]",
+    indexText: "text-sky-500/40 group-hover:text-sky-500",
+    borderHover: "group-hover:border-sky-500/40",
+    ring: "group-hover:ring-4 group-hover:ring-sky-500/10",
   },
 };
 
@@ -186,6 +205,41 @@ const morrocelModules: Module[] = [
   },
 ];
 
+const mantenimientoModules: Module[] = [
+  {
+    href: "/admin/mantenimiento/ordenes",
+    icon: Wrench,
+    title: "Órdenes y Solicitudes",
+    description: "Gestión de solicitudes y órdenes de trabajo de mantenimiento, estados y prioridades.",
+    badge: "MANTENIMIENTO // ÓRDENES",
+    roles: ["admin", "editor", "operador", "visor"],
+  },
+  {
+    href: "/admin/mantenimiento/tecnicos",
+    icon: HardHat,
+    title: "Técnicos",
+    description: "Lista editable de técnicos encargados para asignar a las órdenes de trabajo.",
+    badge: "MANTENIMIENTO // PERSONAL",
+    roles: ["admin", "editor", "visor"],
+  },
+  {
+    href: "/admin/mantenimiento/pantallas",
+    icon: LayoutDashboard,
+    title: "Pantallas TV",
+    description: "Elige qué indicadores muestra cada TV, en qué formato y con qué plantilla.",
+    badge: "CONTENIDO // TV",
+    roles: ["admin", "editor"],
+  },
+  {
+    href: "/admin/mantenimiento/ajustes",
+    icon: Settings,
+    title: "Ajustes",
+    description: "Configuración de apariencia, temas visuales y preferencias de interfaz.",
+    badge: "SISTEMA // PREFERENCIAS",
+    roles: ["admin", "editor", "visor"],
+  },
+];
+
 const roleLabels: Record<string, string> = {
   admin: "ADMINISTRADOR",
   editor: "EDITOR",
@@ -197,14 +251,18 @@ export function AdminHome() {
   const { user } = useAuth();
   const { selectedCompany, isAdmin } = useCompany();
 
+  const empresa = user?.empresa?.toLowerCase() || "";
   const company: CompanyFilter = isAdmin
     ? selectedCompany
-    : user?.empresa?.toLowerCase().includes("morrocel")
+    : empresa.includes("morrocel")
     ? "morrocel"
+    : empresa.includes("mantenimiento")
+    ? "mantenimiento"
     : "curex";
 
   const theme = accentThemes[company];
-  const modules = company === "curex" ? curexModules : morrocelModules;
+  const modules =
+    company === "curex" ? curexModules : company === "morrocel" ? morrocelModules : mantenimientoModules;
   const visibleModules = useMemo(
     () => modules.filter((m) => m.roles.includes(user?.rol ?? "")),
     [modules, user?.rol]
@@ -235,6 +293,8 @@ export function AdminHome() {
               <div className={cn("flex h-14 w-14 items-center justify-center rounded-2xl border shadow-sm", theme.iconBg, theme.iconBorder)}>
                 {company === "curex" ? (
                   <img src="/logo-curex.png" alt="Curex" className="h-8 w-8 object-contain" style={{ mixBlendMode: "multiply" }} />
+                ) : company === "mantenimiento" ? (
+                  <Wrench className={theme.iconText} size={30} strokeWidth={2.2} />
                 ) : (
                   <Factory className={theme.iconText} size={30} strokeWidth={2.2} />
                 )}
@@ -278,7 +338,7 @@ export function AdminHome() {
                 {fecha}
               </p>
             </div>
-            <div className={cn("h-1.5 w-24 rounded-full bg-gradient-to-r opacity-80", company === "curex" ? "from-amber-500" : "from-[#c4ae7e]")} />
+            <div className={cn("h-1.5 w-24 rounded-full bg-gradient-to-r opacity-80", company === "curex" ? "from-amber-500" : company === "mantenimiento" ? "from-sky-500" : "from-[#c4ae7e]")} />
           </div>
         </div>
 

@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node app.js",
     "dev": "node --watch app.js",
-    "migrate": "node scratch/add_orden_column.js"
+    "migrate": "node scratch/add_orden_column.js",
+    "test:contrato": "node tests/contrato-mantenimiento.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -14,6 +15,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
+    "mqtt": "^5.16.1",
     "multer": "^2.1.1",
     "mysql2": "^3.12.0",
     "socket.io": "^4.8.3",

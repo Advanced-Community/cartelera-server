@@ -18,6 +18,7 @@ const morrocelTrabajosRepository = require('../repositories/morrocel_trabajos.re
 const morrocelTotalesParadasRepository = require('../repositories/morrocel_totales_paradas.repository');
 const morrocelResumenManualRepository = require('../repositories/morrocel_resumen_manual.repository');
 const { morrocelPool } = require('../config/db_morrocel');
+const mantenimientoService = require('../services/mantenimiento.service');
 
 const MOTIVOS_PARADA = [
   { id: 1, nombre: 'PREPARACION' },
@@ -550,6 +551,107 @@ router.get('/resumen-excel', async (req, res, next) => {
       }
     }
     res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * GET /api/public/mantenimiento?empresa_id=3&mes=YYYY-MM
+ * Bundle de KPIs agregados de mantenimiento (alimenta los widgets de la TV).
+ * Default empresa 3 (MANTENIMIENTO) — NO usar fallback CUREX (|| 2).
+ */
+router.get('/mantenimiento', async (req, res, next) => {
+  try {
+    const { mes, maquina_id } = req.query;
+    const empresa_id = Number(req.query.empresa_id) || 3;
+    const bundle = await mantenimientoService.getBundleKPIs(
+      empresa_id,
+      mes,
+      maquina_id ? Number(maquina_id) : null
+    );
+    res.json({ success: true, data: bundle });
+  } catch (error) {
+    next(error);
+  }
+});
+
+  /**
+   * POST /api/public/mantenimiento/telemetria/discovery
+   * Guarda topics MQTT no mapeados para que el usuario los active/ignore.
+   */
+  router.post('/mantenimiento/telemetria/discovery', async (req, res, next) => {
+    try {
+      const expected = process.env.INGEST_TOKEN;
+      if (!expected) return res.status(503).json({ success: false, error: { message: 'Telemetr?a no disponible: falta configurar INGEST_TOKEN en el servidor.' } });
+      const received = req.header('x-ingest-token');
+      if (received !== expected) return res.status(401).json({ success: false, error: { message: 'Token de ingesta inv?lido.' } });
+      const empresa_id = Number(req.query.empresa_id) || Number(req.header('x-empresa-id')) || 3;
+      const result = await mantenimientoService.ingestMqttDiscovery(req.body, empresa_id);
+      res.json({ success: true, data: result });
+    } catch (error) { next(error); }
+  });
+
+  /**
+   * GET /api/public/mantenimiento/telemetria/topics
+   * Lista los topics MQTT activos para que el puente sepa qué ingestar.
+   */
+  router.get('/mantenimiento/telemetria/topics', async (req, res, next) => {
+    try {
+      const expected = process.env.INGEST_TOKEN;
+      if (!expected) return res.status(503).json({ success: false, error: { message: 'Telemetría no disponible: falta configurar INGEST_TOKEN en el servidor.' } });
+      const received = req.header('x-ingest-token');
+      if (received !== expected) return res.status(401).json({ success: false, error: { message: 'Token de ingesta inválido.' } });
+      const empresa_id = Number(req.query.empresa_id) || Number(req.header('x-empresa-id')) || 3;
+      const topics = await mantenimientoService.getMqttTopicsActivos(empresa_id);
+      res.json({ success: true, data: topics });
+    } catch (error) { next(error); }
+  });
+
+  /**
+   * POST /api/public/mantenimiento/telemetria
+   * Receptor de telemetr?a publicada por Node-RED/bridge MQTT.
+   */
+  router.post('/mantenimiento/telemetria', async (req, res, next) => {
+    try {
+      const expected = process.env.INGEST_TOKEN;
+      if (!expected) {
+        console.error('[telemetria] Ingesta bloqueada: INGEST_TOKEN no est? definido en el .env del API.');
+        return res.status(503).json({ success: false, error: { message: 'Telemetr?a no disponible: falta configurar INGEST_TOKEN en el servidor.' } });
+      }
+      const received = req.header('x-ingest-token');
+      if (received !== expected) return res.status(401).json({ success: false, error: { message: 'Token de ingesta inv?lido.' } });
+      const empresa_id = Number(req.query.empresa_id) || Number(req.header('x-empresa-id')) || 3;
+      const result = await mantenimientoService.ingestTelemetria(req.body, empresa_id);
+      res.json({ success: true, data: result });
+    } catch (error) { next(error); }
+  });
+
+/**
+ * POST /api/public/mantenimiento/ingest
+ * Receptor de la ingesta del ERP / Node-RED (contrato SYSMAN):
+ * { lista_solicitudes, lista_ots, lista_preventivos }
+ * Protegido por header x-ingest-token (configurable en .env como INGEST_TOKEN).
+ * Si INGEST_TOKEN no está definido la ruta queda cerrada (503) para no
+ * permitir escrituras anónimas en la base de datos.
+ */
+router.post('/mantenimiento/ingest', async (req, res, next) => {
+  try {
+    const expected = process.env.INGEST_TOKEN;
+    if (!expected) {
+      console.error('[mantenimiento] Ingesta bloqueada: INGEST_TOKEN no está definido en el .env del API.');
+      return res.status(503).json({
+        success: false,
+        error: { message: 'Ingesta no disponible: falta configurar INGEST_TOKEN en el servidor.' }
+      });
+    }
+    const received = req.header('x-ingest-token');
+    if (received !== expected) {
+      return res.status(401).json({ success: false, error: { message: 'Token de ingesta inválido.' } });
+    }
+    const empresa_id = Number(req.query.empresa_id) || Number(req.header('x-empresa-id')) || 3;
+    const result = await mantenimientoService.ingest(req.body, empresa_id);
+    res.json({ success: true, data: result });
   } catch (error) {
     next(error);
   }

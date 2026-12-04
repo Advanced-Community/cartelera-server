@@ -6,17 +6,31 @@ import Dashboard from './components/Dashboard';
 import './index.css';
 import { registerSW } from 'virtual:pwa-register';
 
-// Registrar PWA Service Worker
-const updateSW = registerSW({
-  onNeedRefresh() {
-    if (confirm('Hay una nueva versión disponible. ¿Recargar?')) {
-      updateSW(true);
+if (import.meta.env.PROD) {
+  const updateSW = registerSW({
+    onNeedRefresh() {
+      if (confirm('Hay una nueva versión disponible. ¿Recargar?')) {
+        updateSW(true);
+      }
+    },
+    onOfflineReady() {
+      console.log('App is ready to work offline');
+    },
+  });
+} else if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then(async (registrations) => {
+    if (!registrations.length) return;
+    await Promise.all(registrations.map((registration) => registration.unregister()));
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
     }
-  },
-  onOfflineReady() {
-    console.log('App is ready to work offline');
-  },
-});
+    if (!sessionStorage.getItem('tv-dev-sw-cleaned')) {
+      sessionStorage.setItem('tv-dev-sw-cleaned', '1');
+      window.location.reload();
+    }
+  });
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
