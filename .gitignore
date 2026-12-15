@@ -1,6 +1,2 @@
-# api-server deploy branch
 node_modules/
 .env
-.env.local
-*.log
-

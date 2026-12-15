@@ -1,10 +1,9 @@
 ﻿# API Server (cartelera)
 
-Deploy branch con solo backend.
+Deploy branch con solo backend (contenido en raíz).
 
 ## Run
 ```bash
-cd api-server
 npm install
 cp .env.example .env
 npm start
