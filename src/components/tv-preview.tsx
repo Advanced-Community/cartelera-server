@@ -39,6 +39,27 @@ export type PreviewUmbrales = {
   critico?: PreviewUmbralRango;
 };
 
+export type PreviewRect = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
+
+type ResizeEdge =
+  | "left"
+  | "right"
+  | "top"
+  | "bottom"
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right";
+
+export type PreviewEstadoEstilo = { fondo?: string | null; fuente?: string | null };
+
+export type PreviewEstilos = Record<"normal" | "aviso" | "critico", PreviewEstadoEstilo | null | undefined> | null;
+
 export type PreviewWidget = {
   key: string;
   label: string;
@@ -49,8 +70,15 @@ export type PreviewWidget = {
   size?: string;
   order?: number;
   umbrales?: PreviewUmbrales | null;
+  fondo?: string | null;
+  colores?: { normal?: string | null; aviso?: string | null; critico?: string | null } | null;
+  estilos?: PreviewEstilos;
   variable?: string;
   telemetria?: boolean;
+  x?: number | null;
+  y?: number | null;
+  w?: number | null;
+  h?: number | null;
 };
 
 export type PreviewScreen = {
@@ -58,6 +86,7 @@ export type PreviewScreen = {
   label: string;
   layout: string;
   widgets: PreviewWidget[];
+  resumen?: boolean;
 };
 
 export type MantenimientoBundle = {
@@ -91,17 +120,19 @@ type Props = {
   bundle: MantenimientoBundle | null;
   uid?: string;
   durationMs?: number;
+  topbarScale?: number;
   loading?: boolean;
   onRefresh?: () => void;
   editable?: boolean;
   onReorder?: (screenId: string, fromIndex: number, toIndex: number) => void;
-  onResize?: (key: string, size: string) => void;
+  onLayout?: (key: string, rect: PreviewRect | null) => void;
   onAddVariable?: (key: string, screenId: string, index?: number) => void;
   onRemoveVariable?: (key: string) => void;
   onEdit?: (key: string) => void;
   onAddScreen?: () => void;
   onRemoveScreen?: (screenId: string) => void;
   onUpdateDuration?: (durationMs: number) => void;
+  onUpdateTopbarScale?: (scale: number) => void;
   onUpdateScreenLabel?: (screenId: string, label: string) => void;
 };
 
@@ -109,48 +140,28 @@ type IconComponent = ComponentType<{
   size?: number | string;
   strokeWidth?: number | string;
   className?: string;
+  style?: CSSProperties;
 }>;
 
 type ToneKey = "normal" | "aviso" | "critico" | "neutral";
 
 type Tone = {
   key: ToneKey;
-  text: string;
-  bar: string;
-  dot: string;
-  ring: string;
+  color: string;
 };
 
-const TONES: Record<ToneKey, Tone> = {
-  normal: {
-    key: "normal",
-    text: "text-emerald-400",
-    bar: "bg-emerald-400",
-    dot: "bg-emerald-400",
-    ring: "hsl(152 76% 48%)",
-  },
-  aviso: {
-    key: "aviso",
-    text: "text-amber-400",
-    bar: "bg-amber-400",
-    dot: "bg-amber-400",
-    ring: "hsl(38 92% 55%)",
-  },
-  critico: {
-    key: "critico",
-    text: "text-red-400",
-    bar: "bg-red-500",
-    dot: "bg-red-500",
-    ring: "hsl(0 84% 60%)",
-  },
-  neutral: {
-    key: "neutral",
-    text: "text-brand",
-    bar: "bg-brand",
-    dot: "bg-brand",
-    ring: "hsl(var(--brand))",
-  },
+const TONE_COLORS: Record<ToneKey, string> = {
+  normal: "#34d399",
+  aviso: "#f5b301",
+  critico: "#ff5a4f",
+  neutral: "#b87333",
 };
+
+function toneColor(widget: PreviewWidget, key: ToneKey): string {
+  if (key === "neutral") return TONE_COLORS.neutral;
+  const custom = widget.colores?.[key];
+  return custom || TONE_COLORS[key];
+}
 
 const ICONS: Record<string, IconComponent> = {
   activity: Activity,
@@ -264,16 +275,16 @@ function rangeContains(
 
 function toneOf(widget: PreviewWidget, value: unknown): Tone {
   const n = toNum(value);
-  if (n === null) return TONES.neutral;
+  if (n === null) return { key: "neutral", color: toneColor(widget, "neutral") };
 
   const critico = rangeContains(widget.umbrales?.critico, n);
-  if (critico === true) return TONES.critico;
+  if (critico === true) return { key: "critico", color: toneColor(widget, "critico") };
   const aviso = rangeContains(widget.umbrales?.aviso, n);
-  if (aviso === true) return TONES.aviso;
+  if (aviso === true) return { key: "aviso", color: toneColor(widget, "aviso") };
   const normal = rangeContains(widget.umbrales?.normal, n);
-  if (normal === true) return TONES.normal;
-  if (normal === false) return TONES.aviso;
-  return TONES.neutral;
+  if (normal === true) return { key: "normal", color: toneColor(widget, "normal") };
+  if (normal === false) return { key: "aviso", color: toneColor(widget, "aviso") };
+  return { key: "neutral", color: toneColor(widget, "neutral") };
 }
 
 function pctOf(widget: PreviewWidget, value: unknown): number {
@@ -347,21 +358,6 @@ function industrialSlot(index: number, count: number): Slot {
   return base;
 }
 
-function effectiveSlot(
-  layout: string,
-  index: number,
-  count: number,
-  size?: string | null
-): Slot {
-  if (layout === "industrial") {
-    const explicit = parseSize(size);
-    if (explicit) return explicit;
-    return industrialSlot(index, count);
-  }
-  if (layout === "hud" && index === 0) return { col: 1, row: 2 };
-  return { col: 1, row: 1 };
-}
-
 function gridFor(layout: string, count: number): GridSpec {
   if (layout === "industrial") {
     return {
@@ -401,6 +397,92 @@ function slotStyleFor(
     return { gridColumn: "1", gridRow: "1 / span 2" };
   }
   return undefined;
+}
+
+function clampPct(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
+
+function hasRect(widget: PreviewWidget): boolean {
+  return [widget.x, widget.y, widget.w, widget.h].every(
+    (value) => typeof value === "number" && Number.isFinite(value)
+  );
+}
+
+function rectFrom(widget: PreviewWidget): PreviewRect {
+  return {
+    x: clampPct(widget.x as number, 0, 100),
+    y: clampPct(widget.y as number, 0, 100),
+    w: clampPct(widget.w as number, 1, 100),
+    h: clampPct(widget.h as number, 1, 100),
+  };
+}
+
+function computeIndustrialRects(widgets: PreviewWidget[]): PreviewRect[] {
+  const cols = 4;
+  const rows = widgets.length >= 7 ? 4 : 3;
+  const occupied: boolean[][] = Array.from({ length: rows }, () =>
+    Array(cols).fill(false)
+  );
+  const rects: PreviewRect[] = [];
+  let cursorR = 0;
+  let cursorC = 0;
+
+  widgets.forEach((widget, index) => {
+    if (hasRect(widget)) {
+      rects[index] = rectFrom(widget);
+      return;
+    }
+    const span = parseSize(widget.size) || industrialSlot(index, widgets.length);
+    const wc = Math.min(Math.max(span.col, 1), cols);
+    const hr = Math.min(Math.max(span.row, 1), rows);
+    let placed: { r: number; c: number } | null = null;
+
+    for (let r = 0; r < rows && !placed; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        if (r < cursorR) continue;
+        if (r === cursorR && c < cursorC) continue;
+        if (c + wc > cols || r + hr > rows) continue;
+        let free = true;
+        for (let rr = r; rr < r + hr && free; rr += 1) {
+          for (let cc = c; cc < c + wc; cc += 1) {
+            if (occupied[rr][cc]) {
+              free = false;
+              break;
+            }
+          }
+        }
+        if (free) {
+          placed = { r, c };
+          break;
+        }
+      }
+    }
+
+    if (!placed) placed = { r: Math.max(0, rows - hr), c: 0 };
+
+    for (let rr = placed.r; rr < placed.r + hr; rr += 1) {
+      for (let cc = placed.c; cc < placed.c + wc; cc += 1) {
+        if (occupied[rr]) occupied[rr][cc] = true;
+      }
+    }
+
+    rects[index] = {
+      x: (placed.c / cols) * 100,
+      y: (placed.r / rows) * 100,
+      w: (wc / cols) * 100,
+      h: (hr / rows) * 100,
+    };
+
+    cursorR = placed.r;
+    cursorC = placed.c + wc;
+    if (cursorC >= cols) {
+      cursorC = 0;
+      cursorR = placed.r + 1;
+    }
+  });
+
+  return rects;
 }
 
 function EmptyData() {
@@ -511,12 +593,14 @@ function WidgetBody({
   tone,
   pct,
   primary,
+  fontColor,
 }: {
   widget: PreviewWidget;
   value: unknown;
   tone: Tone;
   pct: number;
   primary: boolean;
+  fontColor?: string;
 }) {
   const kind = kindOf(widget);
   const display = formatValue(value);
@@ -528,6 +612,7 @@ function WidgetBody({
           "font-black leading-none tabular-nums text-white",
           primary ? "text-4xl md:text-5xl" : "text-2xl md:text-3xl"
         )}
+        style={fontColor ? { color: fontColor } : undefined}
       >
         {display}
       </span>
@@ -546,8 +631,8 @@ function WidgetBody({
           {valueBlock}
           <div className="h-2 overflow-hidden rounded-full bg-white/10">
             <div
-              className={cn("h-full rounded-full transition-all", tone.bar)}
-              style={{ width: `${pct}%` }}
+              className="h-full rounded-full transition-all"
+              style={{ width: `${pct}%`, background: tone.color }}
             />
           </div>
           <div className="flex justify-between font-mono text-[7px] text-zinc-600">
@@ -564,10 +649,10 @@ function WidgetBody({
             {(["critico", "aviso", "normal"] as ToneKey[]).map((key) => (
               <span
                 key={key}
-                className={cn(
-                  "h-2.5 w-2.5 rounded-full",
-                  tone.key === key ? TONES[key].dot : "bg-white/10"
-                )}
+                className="h-2.5 w-2.5 rounded-full"
+                style={{
+                  background: tone.key === key ? toneColor(widget, key) : "rgba(255,255,255,0.1)",
+                }}
               />
             ))}
           </div>
@@ -580,8 +665,8 @@ function WidgetBody({
         <div className="flex h-full min-h-[46px] w-full items-center gap-3">
           <div className="relative h-full min-h-[46px] w-8 overflow-hidden rounded-md border border-white/20 bg-white/5">
             <div
-              className={cn("absolute inset-x-0 bottom-0 transition-all", tone.bar)}
-              style={{ height: `${pct}%` }}
+              className="absolute inset-x-0 bottom-0 transition-all"
+              style={{ height: `${pct}%`, background: tone.color }}
             />
           </div>
           <div className="flex-1">{valueBlock}</div>
@@ -598,10 +683,8 @@ function WidgetBody({
               return (
                 <span
                   key={index}
-                  className={cn(
-                    "h-2.5 flex-1 rounded-sm",
-                    on ? tone.bar : "bg-white/10"
-                  )}
+                  className="h-2.5 flex-1 rounded-sm"
+                  style={on ? { background: tone.color } : undefined}
                 />
               );
             })}
@@ -631,7 +714,7 @@ function WidgetBody({
                 cy="32"
                 r={radius}
                 fill="none"
-                stroke={tone.ring}
+                stroke={tone.color}
                 strokeWidth="6"
                 strokeLinecap="round"
                 strokeDasharray={circumference}
@@ -644,6 +727,7 @@ function WidgetBody({
                   "font-black leading-none tabular-nums text-white",
                   primary ? "text-xl" : "text-sm"
                 )}
+                style={fontColor ? { color: fontColor } : undefined}
               >
                 {display}
               </span>
@@ -696,6 +780,10 @@ function WidgetCard({
   const kind = kindOf(widget);
   const showUnit =
     widget.unidad && !["readout", "count", "arc", "ratio", "contador"].includes(kind);
+  const stateKey = tone.key === "neutral" ? null : tone.key;
+  const stateEstilo = stateKey ? widget.estilos?.[stateKey] : null;
+  const bg = stateEstilo?.fondo || widget.fondo || undefined;
+  const fg = stateEstilo?.fuente || undefined;
 
   return (
     <div
@@ -703,12 +791,14 @@ function WidgetCard({
         "relative flex h-full w-full min-h-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-gradient-to-br from-zinc-900/90 to-zinc-950 p-2.5",
         primary && "border-brand/40 shadow-[0_0_30px_-12px_rgba(184,115,51,0.7)]"
       )}
+      style={bg ? { background: bg } : undefined}
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <Icon
           size={primary ? 16 : 13}
           strokeWidth={2.4}
-          className={cn("shrink-0", tone.text)}
+          className="shrink-0"
+          style={{ color: tone.color }}
         />
         <span className="truncate text-[8px] font-black uppercase tracking-[0.18em] text-zinc-300 md:text-[9px]">
           {widget.label}
@@ -727,15 +817,14 @@ function WidgetCard({
           tone={tone}
           pct={pct}
           primary={primary}
+          fontColor={fg}
         />
       </div>
 
       {tone.key === "critico" || tone.key === "aviso" ? (
         <span
-          className={cn(
-            "absolute right-2 top-2 h-1.5 w-1.5 animate-pulse rounded-full",
-            tone.dot
-          )}
+          className="absolute right-2 top-2 h-1.5 w-1.5 animate-pulse rounded-full"
+          style={{ background: tone.color }}
         />
       ) : null}
     </div>
@@ -753,7 +842,7 @@ function ScreenView({
   bundle,
   editable,
   onReorder,
-  onResize,
+  onLayout,
   onAddVariable,
   onRemoveVariable,
   onEdit,
@@ -763,7 +852,7 @@ function ScreenView({
   bundle: MantenimientoBundle | null;
   editable: boolean;
   onReorder?: (screenId: string, fromIndex: number, toIndex: number) => void;
-  onResize?: (key: string, size: string) => void;
+  onLayout?: (key: string, rect: PreviewRect | null) => void;
   onAddVariable?: (key: string, screenId: string, index?: number) => void;
   onRemoveVariable?: (key: string) => void;
   onEdit?: (key: string) => void;
@@ -772,48 +861,84 @@ function ScreenView({
   const grid = gridFor(screen.layout, screen.widgets.length);
   const gridRef = useRef<HTMLDivElement>(null);
   const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const isAbsolute = screen.layout === "industrial";
+  const baseRects = useMemo(
+    () => computeIndustrialRects(screen.widgets),
+    [screen.widgets]
+  );
+  const containerRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ index: number; pointerId: number } | null>(null);
+  const moveRef = useRef<{
+    index: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    base: PreviewRect;
+    boxW: number;
+    boxH: number;
+  } | null>(null);
   const resizeRef = useRef<{
     index: number;
     pointerId: number;
     startX: number;
     startY: number;
-    baseCol: number;
-    baseRow: number;
-    col: number;
-    row: number;
-    left: number;
-    top: number;
-    cellW: number;
-    cellH: number;
-    mode: "col" | "row" | "both";
+    base: PreviewRect;
+    boxW: number;
+    boxH: number;
+    edge: ResizeEdge;
   } | null>(null);
   const [dragging, setDragging] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<number | null>(null);
-  const [resize, setResize] = useState<{
-    index: number;
-    col: number;
-    row: number;
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  } | null>(null);
+  const [live, setLive] = useState<{ index: number; rect: PreviewRect } | null>(null);
+  const [freeMove, setFreeMove] = useState<{ index: number; offsetX: number; offsetY: number } | null>(null);
+  const freeMoveRectRef = useRef<PreviewRect | null>(null);
 
-  const canResize = editable && screen.layout === "industrial" && !!onResize;
+  const canResize = editable && isAbsolute && !!onLayout;
   const canAccept = editable && !!onAddVariable;
 
+  const round1 = (value: number) => Math.round(value * 10) / 10;
+
+  const canPlace = (index: number, rect: PreviewRect): boolean =>
+    !baseRects.some((other, i) => {
+      if (i === index) return false;
+      const eps = 0.05;
+      return (
+        rect.x < other.x + other.w - eps &&
+        rect.x + rect.w > other.x + eps &&
+        rect.y < other.y + other.h - eps &&
+        rect.y + rect.h > other.y + eps
+      );
+    });
+
+  const commitLayout = (index: number, rect: PreviewRect): boolean => {
+    if (!onLayout) return false;
+    if (!canPlace(index, rect)) return false;
+    const rects = baseRects.map((item, i) => (i === index ? rect : item));
+    screen.widgets.forEach((widget, i) => {
+      const item = rects[i];
+      onLayout(widget.key, {
+        x: round1(item.x),
+        y: round1(item.y),
+        w: round1(item.w),
+        h: round1(item.h),
+      });
+    });
+    return true;
+  };
+
   useEffect(() => {
-    if (!resize) return;
+    if (!live && !freeMove) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      moveRef.current = null;
       resizeRef.current = null;
-      setResize(null);
+      setFreeMove(null);
+      setLive(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [resize]);
+  }, [live, freeMove]);
 
   const indexAtPoint = (x: number, y: number): number | null => {
     for (let i = 0; i < slotRefs.current.length; i += 1) {
@@ -825,8 +950,33 @@ function ScreenView({
     return null;
   };
 
-  const startDrag = (event: ReactPointerEvent, index: number) => {
-    if (!editable || !onReorder) return;
+  const startDrag = (event: ReactPointerEvent, index: number, widget: PreviewWidget) => {
+    if (!editable) return;
+    if (isAbsolute) {
+      if (!onLayout) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const container = containerRef.current;
+      if (!container) return;
+      const box = container.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+      moveRef.current = {
+        index,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        base: baseRects[index],
+        boxW: box.width,
+        boxH: box.height,
+      };
+      onDragStateChange?.(true);
+      setDragging(index);
+      setLive({ index, rect: baseRects[index] });
+      void widget;
+      return;
+    }
+    if (!onReorder) return;
     event.preventDefault();
     event.stopPropagation();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
@@ -837,12 +987,50 @@ function ScreenView({
   };
 
   const moveDrag = (event: ReactPointerEvent) => {
+    if (moveRef.current) {
+      const state = moveRef.current;
+      event.preventDefault();
+      const dx = ((event.clientX - state.startX) / Math.max(state.boxW, 1)) * 100;
+      const dy = ((event.clientY - state.startY) / Math.max(state.boxH, 1)) * 100;
+      setLive({
+        index: state.index,
+        rect: {
+          ...state.base,
+          x: clampPct(state.base.x + dx, 0, 100 - state.base.w),
+          y: clampPct(state.base.y + dy, 0, 100 - state.base.h),
+        },
+      });
+      return;
+    }
     if (!dragRef.current) return;
     event.preventDefault();
     setOverIndex(indexAtPoint(event.clientX, event.clientY));
   };
 
   const endDrag = (event: ReactPointerEvent) => {
+    if (moveRef.current) {
+      const state = moveRef.current;
+      try {
+        (event.currentTarget as HTMLElement).releasePointerCapture(state.pointerId);
+      } catch {
+        /* noop */
+      }
+      const widget = screen.widgets[state.index];
+      const finalRect = live && live.index === state.index ? live.rect : baseRects[state.index];
+      moveRef.current = null;
+      onDragStateChange?.(false);
+      setDragging(null);
+      setLive(null);
+      if (widget) {
+        commitLayout(state.index, {
+          x: round1(finalRect.x),
+          y: round1(finalRect.y),
+          w: round1(finalRect.w),
+          h: round1(finalRect.h),
+        });
+      }
+      return;
+    }
     const state = dragRef.current;
     if (!state) return;
     try {
@@ -870,69 +1058,58 @@ function ScreenView({
     event: ReactPointerEvent,
     index: number,
     widget: PreviewWidget,
-    mode: "col" | "row" | "both"
+    edge: ResizeEdge
   ) => {
     if (!canResize) return;
     event.preventDefault();
     event.stopPropagation();
-    const base = effectiveSlot(screen.layout, index, screen.widgets.length, widget.size);
-    const gridElement = gridRef.current;
-    const slotElement = slotRefs.current[index];
-    if (!gridElement || !slotElement) return;
-    const gridRect = gridElement.getBoundingClientRect();
-    const slotRect = slotElement.getBoundingClientRect();
-    const cellW = (gridRect.width - grid.gap * (grid.columns - 1)) / grid.columns;
-    const cellH = (gridRect.height - grid.gap * (grid.rows - 1)) / grid.rows;
-    const left = slotRect.left - gridRect.left;
-    const top = slotRect.top - gridRect.top;
+    const container = containerRef.current;
+    if (!container) return;
+    const box = container.getBoundingClientRect();
+    if (!box.width || !box.height) return;
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     resizeRef.current = {
       index,
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      baseCol: base.col,
-      baseRow: base.row,
-      col: base.col,
-      row: base.row,
-      left,
-      top,
-      cellW,
-      cellH,
-      mode,
+      base: baseRects[index],
+      boxW: box.width,
+      boxH: box.height,
+      edge,
     };
-    setResize({
-      index,
-      col: base.col,
-      row: base.row,
-      left,
-      top,
-      width: base.col * cellW + (base.col - 1) * grid.gap,
-      height: base.row * cellH + (base.row - 1) * grid.gap,
-    });
+    setLive({ index, rect: baseRects[index] });
+    void widget;
   };
 
   const moveResize = (event: ReactPointerEvent) => {
     const state = resizeRef.current;
     if (!state) return;
     event.preventDefault();
-    const deltaCol = Math.round((event.clientX - state.startX) / Math.max(state.cellW, 1));
-    const deltaRow = Math.round((event.clientY - state.startY) / Math.max(state.cellH, 1));
-    const col =
-      state.mode === "row" ? state.baseCol : clamp(state.baseCol + deltaCol, 1, grid.columns);
-    const row =
-      state.mode === "col" ? state.baseRow : clamp(state.baseRow + deltaRow, 1, grid.rows);
-    state.col = col;
-    state.row = row;
-    setResize({
-      index: state.index,
-      col,
-      row,
-      left: state.left,
-      top: state.top,
-      width: col * state.cellW + (col - 1) * grid.gap,
-      height: row * state.cellH + (row - 1) * grid.gap,
-    });
+    const dx = ((event.clientX - state.startX) / Math.max(state.boxW, 1)) * 100;
+    const dy = ((event.clientY - state.startY) / Math.max(state.boxH, 1)) * 100;
+    const minW = 6;
+    const minH = 6;
+    const { base, edge } = state;
+    let { x, y, w, h } = base;
+
+    if (edge.includes("right")) {
+      w = clampPct(base.w + dx, minW, 100 - base.x);
+    } else if (edge.includes("left")) {
+      const nx = clampPct(base.x + dx, 0, base.x + base.w - minW);
+      w = base.x + base.w - nx;
+      x = nx;
+    }
+
+    if (edge.includes("bottom")) {
+      h = clampPct(base.h + dy, minH, 100 - base.y);
+    } else if (edge.includes("top")) {
+      const ny = clampPct(base.y + dy, 0, base.y + base.h - minH);
+      h = base.y + base.h - ny;
+      y = ny;
+    }
+
+    setLive({ index: state.index, rect: { x, y, w, h } });
   };
 
   const endResize = (event: ReactPointerEvent) => {
@@ -943,13 +1120,73 @@ function ScreenView({
     } catch {
       /* noop */
     }
-    const widget = screen.widgets[state.index];
+    const finalRect = live && live.index === state.index ? live.rect : state.base;
     resizeRef.current = null;
-    setResize(null);
-    if (widget && (state.col !== state.baseCol || state.row !== state.baseRow)) {
-      onResize?.(widget.key, `${state.col}x${state.row}`);
-    }
+    setLive(null);
+    commitLayout(state.index, {
+      x: round1(finalRect.x),
+      y: round1(finalRect.y),
+      w: round1(finalRect.w),
+      h: round1(finalRect.h),
+    });
   };
+
+  useEffect(() => {
+    if (!freeMove) return;
+    const index = freeMove.index;
+
+    const onMove = (event: MouseEvent) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const box = container.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const base = baseRects[index];
+      if (!base) return;
+      const px = ((event.clientX - box.left) / box.width) * 100;
+      const py = ((event.clientY - box.top) / box.height) * 100;
+      const nx = clampPct(px - freeMove.offsetX, 0, 100 - base.w);
+      const ny = clampPct(py - freeMove.offsetY, 0, 100 - base.h);
+      const rect: PreviewRect = { x: nx, y: ny, w: base.w, h: base.h };
+      freeMoveRectRef.current = rect;
+      setLive({ index, rect });
+    };
+
+    const finish = (event: Event, commit: boolean) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = freeMoveRectRef.current || baseRects[index];
+      freeMoveRectRef.current = null;
+      setFreeMove(null);
+      setLive(null);
+      onDragStateChange?.(false);
+      if (commit && rect) {
+        commitLayout(index, {
+          x: round1(rect.x),
+          y: round1(rect.y),
+          w: round1(rect.w),
+          h: round1(rect.h),
+        });
+      }
+    };
+
+    const onPointerDown = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      finish(event, true);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") finish(event, false);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freeMove, baseRects, screen.widgets, onLayout, onDragStateChange]);
 
   if (screen.widgets.length === 0) {
     return (
@@ -989,6 +1226,180 @@ function ScreenView({
             Arrastrá una variable acá
           </p>
         ) : null}
+      </div>
+    );
+  }
+
+  if (isAbsolute) {
+    return (
+      <div
+        ref={containerRef}
+        className="relative h-full w-full"
+        onDragOver={(event) => {
+          if (!canAccept) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+        }}
+        onDrop={(event) => {
+          if (!canAccept) return;
+          event.preventDefault();
+          const key = readDragKey(event);
+          setDropTarget(null);
+          if (key) onAddVariable?.(key, screen.id, screen.widgets.length);
+        }}
+      >
+        {screen.widgets.map((widget, index) => {
+          const rect = live && live.index === index ? live.rect : baseRects[index];
+          const active = live && live.index === index;
+          return (
+            <div
+              key={`${widget.key}-${index}`}
+              ref={(element) => {
+                slotRefs.current[index] = element;
+              }}
+              style={{
+                position: "absolute",
+                left: `${rect.x}%`,
+                top: `${rect.y}%`,
+                width: `${rect.w}%`,
+                height: `${rect.h}%`,
+                padding: 3,
+                boxSizing: "border-box",
+              }}
+              onDoubleClick={(event) => {
+                if (!canResize) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const container = containerRef.current;
+                if (!container) return;
+                const box = container.getBoundingClientRect();
+                if (!box.width || !box.height) return;
+                const base = baseRects[index];
+                const px = ((event.clientX - box.left) / box.width) * 100;
+                const py = ((event.clientY - box.top) / box.height) * 100;
+                freeMoveRectRef.current = base;
+                setFreeMove({
+                  index,
+                  offsetX: clampPct(px - base.x, 0, base.w),
+                  offsetY: clampPct(py - base.y, 0, base.h),
+                });
+                setLive({ index, rect: base });
+                onDragStateChange?.(true);
+              }}
+              className={cn(
+                "group min-h-0 min-w-0 rounded-xl transition",
+                dragging === index && "opacity-40",
+                active && "z-30"
+              )}
+            >
+              <WidgetCard
+                widget={widget}
+                value={resolveValue(widget, bundle)}
+                primary={index === 0}
+              />
+
+              {active ? (
+                <span className="pointer-events-none absolute -top-2 left-1 z-30 rounded bg-brand px-1.5 py-0.5 font-mono text-[8px] font-black text-white">
+                  {Math.round(rect.w)}×{Math.round(rect.h)}%
+                </span>
+              ) : null}
+
+              {editable && onEdit ? (
+                <button
+                  type="button"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onEdit(widget.key);
+                  }}
+                  className="absolute right-1 top-1 z-20 flex h-5 w-5 items-center justify-center rounded bg-black/60 text-zinc-300 opacity-40 transition group-hover:opacity-100 hover:bg-brand hover:text-white"
+                  title="Editar variable"
+                >
+                  <Pencil size={10} />
+                </button>
+              ) : null}
+
+              {canResize ? (
+                <>
+                  <button
+                    type="button"
+                    onPointerDown={(event) => startResize(event, index, widget, "top")}
+                    onPointerMove={moveResize}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    className="absolute left-1/2 top-0 z-20 h-2.5 w-10 -translate-x-1/2 cursor-ns-resize touch-none rounded-full bg-black/40 opacity-40 ring-1 ring-white/30 transition group-hover:opacity-100 hover:bg-brand"
+                    title="Redimensionar desde arriba"
+                  />
+                  <button
+                    type="button"
+                    onPointerDown={(event) => startResize(event, index, widget, "bottom")}
+                    onPointerMove={moveResize}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    className="absolute bottom-0 left-1/2 z-20 h-2.5 w-10 -translate-x-1/2 cursor-ns-resize touch-none rounded-full bg-black/40 opacity-40 ring-1 ring-white/30 transition group-hover:opacity-100 hover:bg-brand"
+                    title="Redimensionar desde abajo"
+                  />
+                  <button
+                    type="button"
+                    onPointerDown={(event) => startResize(event, index, widget, "left")}
+                    onPointerMove={moveResize}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    className="absolute left-0 top-1/2 z-20 h-10 w-2.5 -translate-y-1/2 cursor-ew-resize touch-none rounded-full bg-black/40 opacity-40 ring-1 ring-white/30 transition group-hover:opacity-100 hover:bg-brand"
+                    title="Redimensionar desde la izquierda"
+                  />
+                  <button
+                    type="button"
+                    onPointerDown={(event) => startResize(event, index, widget, "right")}
+                    onPointerMove={moveResize}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    className="absolute right-0 top-1/2 z-20 h-10 w-2.5 -translate-y-1/2 cursor-ew-resize touch-none rounded-full bg-black/40 opacity-40 ring-1 ring-white/30 transition group-hover:opacity-100 hover:bg-brand"
+                    title="Redimensionar desde la derecha"
+                  />
+                  <button
+                    type="button"
+                    onPointerDown={(event) => startResize(event, index, widget, "bottom-left")}
+                    onPointerMove={moveResize}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                    onClick={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    className="absolute bottom-0 left-0 z-20 flex h-3.5 w-3.5 cursor-nesw-resize touch-none items-center justify-center rounded-sm bg-black/50 text-zinc-300 opacity-40 ring-1 ring-white/30 transition group-hover:opacity-100 hover:bg-brand hover:text-white"
+                    title="Redimensionar esquina"
+                  >
+                    <span className="h-1 w-1 rounded-full bg-current" />
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={(event) => startResize(event, index, widget, "bottom-right")}
+                    onPointerMove={moveResize}
+                    onPointerUp={endResize}
+                    onPointerCancel={endResize}
+                    onDoubleClick={(event) => {
+                      event.stopPropagation();
+                      onLayout?.(widget.key, null);
+                    }}
+                    onClick={(event) => event.stopPropagation()}
+                    className="absolute bottom-0 right-0 z-20 flex h-3.5 w-3.5 cursor-nwse-resize touch-none items-center justify-center rounded-sm bg-black/50 text-zinc-300 opacity-40 ring-1 ring-white/30 transition group-hover:opacity-100 hover:bg-brand hover:text-white"
+                    title="Redimensionar libre (doble clic para automático)"
+                  >
+                    <Maximize2 size={9} />
+                  </button>
+                </>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -1081,7 +1492,7 @@ function ScreenView({
             {editable ? (
               <button
                 type="button"
-                onPointerDown={(event) => startDrag(event, index)}
+                onPointerDown={(event) => startDrag(event, index, widget)}
                 onPointerMove={moveDrag}
                 onPointerUp={endDrag}
                 onPointerCancel={endDrag}
@@ -1097,7 +1508,7 @@ function ScreenView({
               <>
                 <button
                   type="button"
-                  onPointerDown={(event) => startResize(event, index, widget, "col")}
+                  onPointerDown={(event) => startResize(event, index, widget, "right")}
                   onPointerMove={moveResize}
                   onPointerUp={endResize}
                   onPointerCancel={endResize}
@@ -1109,7 +1520,7 @@ function ScreenView({
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(event) => startResize(event, index, widget, "row")}
+                  onPointerDown={(event) => startResize(event, index, widget, "bottom")}
                   onPointerMove={moveResize}
                   onPointerUp={endResize}
                   onPointerCancel={endResize}
@@ -1121,13 +1532,13 @@ function ScreenView({
                 </button>
                 <button
                   type="button"
-                  onPointerDown={(event) => startResize(event, index, widget, "both")}
+                  onPointerDown={(event) => startResize(event, index, widget, "bottom-right")}
                   onPointerMove={moveResize}
                   onPointerUp={endResize}
                   onPointerCancel={endResize}
                   onDoubleClick={(event) => {
                     event.stopPropagation();
-                    onResize?.(widget.key, "auto");
+                    onLayout?.(widget.key, null);
                   }}
                   onClick={(event) => event.stopPropagation()}
                   className="absolute bottom-0.5 right-0.5 z-20 flex h-5 w-5 cursor-nwse-resize touch-none items-center justify-center rounded bg-black/60 text-zinc-300 opacity-40 transition group-hover:opacity-100 hover:bg-brand hover:text-white"
@@ -1140,22 +1551,6 @@ function ScreenView({
           </div>
         );
       })}
-
-      {resize ? (
-        <div
-          className="pointer-events-none absolute z-30 rounded-xl border-2 border-dashed border-brand bg-brand/10"
-          style={{
-            left: resize.left,
-            top: resize.top,
-            width: resize.width,
-            height: resize.height,
-          }}
-        >
-          <span className="absolute -top-2 right-1 rounded bg-brand px-1.5 py-0.5 font-mono text-[8px] font-black text-white">
-            {resize.col}x{resize.row}
-          </span>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1165,17 +1560,19 @@ export function TvPreview({
   bundle,
   uid,
   durationMs,
+  topbarScale,
   loading,
   onRefresh,
   editable = false,
   onReorder,
-  onResize,
+  onLayout,
   onAddVariable,
   onRemoveVariable,
   onEdit,
   onAddScreen,
   onRemoveScreen,
   onUpdateDuration,
+  onUpdateTopbarScale,
   onUpdateScreenLabel,
 }: Props) {
   const [index, setIndex] = useState(0);
@@ -1259,7 +1656,7 @@ export function TvPreview({
             Vista previa de la cartelera
           </p>
           <p className="mt-0.5 text-[10px] text-muted-foreground">
-            Arrastrá para reordenar, redimensioná con los tiradores y soltá abajo para quitar. Triple clic abre el editor de la tarjeta.
+            Redimensioná desde cualquier borde o esquina, hacé doble clic en la tarjeta para moverla (clic para soltar) y doble clic en la esquina inferior derecha para volver al tamaño automático. El lápiz abre el editor de la variable.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1371,24 +1768,41 @@ export function TvPreview({
             ) : null}
           </div>
 
-          {onUpdateDuration ? (
-            <div className="flex items-center gap-2">
-              <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Tiempo:</span>
-              <select
-                value={Math.round((durationMs || 16000) / 1000)}
-                onChange={(e) => onUpdateDuration(Number(e.target.value) * 1000)}
-                className="bg-background border border-zinc-200 dark:border-white/10 h-7 rounded-lg px-2 text-[9px] font-bold text-foreground focus:outline-none cursor-pointer"
-              >
-                <option value={8}>8 seg</option>
-                <option value={12}>12 seg</option>
-                <option value={16}>16 seg</option>
-                <option value={20}>20 seg</option>
-                <option value={30}>30 seg</option>
-                <option value={45}>45 seg</option>
-                <option value={60}>60 seg</option>
-              </select>
-            </div>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-3">
+            {onUpdateDuration ? (
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Tiempo:</span>
+                <select
+                  value={Math.round((durationMs || 16000) / 1000)}
+                  onChange={(e) => onUpdateDuration(Number(e.target.value) * 1000)}
+                  className="bg-background border border-zinc-200 dark:border-white/10 h-7 rounded-lg px-2 text-[9px] font-bold text-foreground focus:outline-none cursor-pointer"
+                >
+                  <option value={8}>8 seg</option>
+                  <option value={12}>12 seg</option>
+                  <option value={16}>16 seg</option>
+                  <option value={20}>20 seg</option>
+                  <option value={30}>30 seg</option>
+                  <option value={45}>45 seg</option>
+                  <option value={60}>60 seg</option>
+                </select>
+              </div>
+            ) : null}
+            {onUpdateTopbarScale ? (
+              <div className="flex items-center gap-2">
+                <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Topbar:</span>
+                <select
+                  value={String(topbarScale ?? 1)}
+                  onChange={(e) => onUpdateTopbarScale(Number(e.target.value))}
+                  className="bg-background border border-zinc-200 dark:border-white/10 h-7 rounded-lg px-2 text-[9px] font-bold text-foreground focus:outline-none cursor-pointer"
+                >
+                  <option value="0.85">Pequeña</option>
+                  <option value="1">Normal</option>
+                  <option value="1.15">Grande</option>
+                  <option value="1.3">Extra</option>
+                </select>
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -1412,9 +1826,9 @@ export function TvPreview({
               <ScreenView
                 screen={screen}
                 bundle={bundle}
-                editable={editable}
+                editable={editable && !screen.resumen}
                 onReorder={onReorder}
-                onResize={onResize}
+                onLayout={onLayout}
                 onAddVariable={onAddVariable}
                 onRemoveVariable={onRemoveVariable}
                 onEdit={onEdit}
@@ -1508,11 +1922,11 @@ export function TvPreview({
         {editable ? (
           <span className="flex items-center gap-1.5">
             <GripVertical size={11} className="text-brand" />
-            Arrastrá para ordenar o soltá abajo para quitar
+            Doble clic para mover
             {screen?.layout === "industrial" ? (
               <>
                 <Maximize2 size={10} className="ml-1 text-brand" />
-                tiradores para tamaño
+                bordes y esquinas para redimensionar
               </>
             ) : null}
           </span>

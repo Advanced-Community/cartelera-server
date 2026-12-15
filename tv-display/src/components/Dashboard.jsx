@@ -239,6 +239,7 @@ export default function Dashboard() {
 
   // Pantallas configuradas desde el panel admin (slides_config de la TV o plantilla de la empresa)
   const slidesConfig = tvConfig?.slides_config;
+  const topbarScale = Number(slidesConfig?.topbar?.scale) > 0 ? Number(slidesConfig.topbar.scale) : 1;
   const configuredScreens = React.useMemo(() => normalizeScreens(slidesConfig), [slidesConfig]);
   const hasConfiguredScreens = configuredScreens.length > 0;
 
@@ -821,6 +822,7 @@ export default function Dashboard() {
         superCartelera={isSuperCartelera}
         isMantenimiento={isMantenimientoEmpresa}
         tensiones={tensionesTopbar}
+        topbarScale={topbarScale}
         focusZone={focusZone}
         focusedIndex={focusedIndex}
         showFocusVisual={showFocusVisual}

@@ -1,15 +1,12 @@
-import React from 'react';
 import {
   Activity,
   AlertTriangle,
-  Clock,
   Cog,
   Droplet,
   Gauge,
   Percent,
   Snowflake,
   Thermometer,
-  Wifi,
   WifiOff,
   Zap,
 } from 'lucide-react';
@@ -325,6 +322,117 @@ const TIPO_A_KIND = {
   serie: 'serie',
 };
 
+function parseSize(size) {
+  const match = /^(\d+)x(\d+)$/i.exec(String(size || '').trim());
+  if (!match) return null;
+  return {
+    col: Math.max(1, Number(match[1])),
+    row: Math.max(1, Number(match[2])),
+  };
+}
+
+function industrialSlot(index, count) {
+  if (count === 4) {
+    return (
+      [
+        { col: 2, row: 2 },
+        { col: 2, row: 2 },
+        { col: 2, row: 1 },
+        { col: 2, row: 1 },
+      ][index] || { col: 2, row: 1 }
+    );
+  }
+  const base =
+    [
+      { col: 2, row: 2 },
+      { col: 1, row: 2 },
+      { col: 1, row: 1 },
+      { col: 1, row: 1 },
+      { col: 2, row: 1 },
+      { col: 2, row: 1 },
+      { col: 4, row: 1 },
+      { col: 4, row: 1 },
+    ][index] || { col: 1, row: 1 };
+  if (count === 5 && index === 4) return { col: 4, row: 1 };
+  if (count >= 7 && index >= 6) return { col: 2, row: 1 };
+  return base;
+}
+
+function hasRect(w) {
+  return (
+    !!w && ['x', 'y', 'w', 'h'].every((k) => typeof w[k] === 'number' && Number.isFinite(w[k]))
+  );
+}
+
+function computeRects(widgets) {
+  const cols = 4;
+  const rows = widgets.length >= 7 ? 4 : 3;
+  const occupied = Array.from({ length: rows }, () => Array(cols).fill(false));
+  const rects = [];
+  let cursorR = 0;
+  let cursorC = 0;
+
+  widgets.forEach((w, index) => {
+    if (hasRect(w)) {
+      rects[index] = {
+        x: clamp(w.x, 0, 100),
+        y: clamp(w.y, 0, 100),
+        w: clamp(w.w, 1, 100),
+        h: clamp(w.h, 1, 100),
+      };
+      return;
+    }
+    const span = parseSize(w.size) || industrialSlot(index, widgets.length);
+    const wc = Math.min(span.col, cols);
+    const hr = Math.min(span.row, rows);
+    let placed = null;
+
+    for (let r = 0; r < rows && !placed; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        if (r < cursorR) continue;
+        if (r === cursorR && c < cursorC) continue;
+        if (c + wc > cols || r + hr > rows) continue;
+        let free = true;
+        for (let rr = r; rr < r + hr && free; rr += 1) {
+          for (let cc = c; cc < c + wc; cc += 1) {
+            if (occupied[rr][cc]) {
+              free = false;
+              break;
+            }
+          }
+        }
+        if (free) {
+          placed = { r, c };
+          break;
+        }
+      }
+    }
+    if (!placed) placed = { r: Math.max(0, rows - hr), c: 0 };
+
+    for (let rr = placed.r; rr < placed.r + hr; rr += 1) {
+      for (let cc = placed.c; cc < placed.c + wc; cc += 1) {
+        if (occupied[rr]) occupied[rr][cc] = true;
+      }
+    }
+
+    rects[index] = {
+      x: (placed.c / cols) * 100,
+      y: (placed.r / rows) * 100,
+      w: (wc / cols) * 100,
+      h: (hr / rows) * 100,
+    };
+
+    cursorR = placed.r;
+    cursorC = placed.c + wc;
+    if (cursorC >= cols) {
+      cursorC = 0;
+      cursorR = placed.r + 1;
+    }
+  });
+
+  return rects;
+}
+
 function spanDe(size) {
   const match = /^(\d+)x(\d+)$/i.exec(String(size || '').trim());
   if (!match) return null;
@@ -383,10 +491,23 @@ function iconoDe(meta, size = 14) {
   return <Activity {...props} />;
 }
 
-function IndPanel({ title, code, estado, hero, children }) {
+function IndPanel({ title, code, estado, hero, compact, fondo, colores, estilos, children }) {
   const alarm = estado === 'danger';
+  const estadoKey =
+    estado === 'ok' ? 'normal' : estado === 'warn' ? 'aviso' : estado === 'danger' ? 'critico' : null;
+  const estilo = estadoKey ? estilos?.[estadoKey] : null;
+  const style = {};
+  if (estilo?.fondo) style.background = estilo.fondo;
+  else if (fondo) style.background = fondo;
+  if (estilo?.fuente) style['--ind-text'] = estilo.fuente;
+  if (colores?.normal) style['--ind-ok'] = colores.normal;
+  if (colores?.aviso) style['--ind-warn'] = colores.aviso;
+  if (colores?.critico) style['--ind-danger'] = colores.critico;
   return (
-    <div className={`ind-panel${hero ? ' ind-panel--hero' : ''}${alarm ? ' ind-panel--alarm' : ''}`}>
+    <div
+      className={`ind-panel${hero ? ' ind-panel--hero' : ''}${alarm ? ' ind-panel--alarm' : ''}${compact ? ' ind-panel--compact' : ''}`}
+      style={Object.keys(style).length ? style : undefined}
+    >
       <span className="ind-screw ind-screw--tl" />
       <span className="ind-screw ind-screw--tr" />
       <span className="ind-screw ind-screw--bl" />
@@ -396,10 +517,12 @@ function IndPanel({ title, code, estado, hero, children }) {
           {title}
         </span>
         {code ? <span className="ind-panel__code">{code}</span> : null}
-        <span className={`ind-state ind-state--${estado}`}>
-          <i />
-          {ESTADOS[estado]?.label || 'MONITOREO'}
-        </span>
+        {compact ? null : (
+          <span className={`ind-state ind-state--${estado}`}>
+            <i />
+            {ESTADOS[estado]?.label || 'MONITOREO'}
+          </span>
+        )}
       </div>
       <div className="ind-panel__body">{children}</div>
     </div>
@@ -666,18 +789,11 @@ function IndLine({ meta, lectura, escala, estado, hero }) {
   );
 }
 
-function IndReadout({ meta, lectura, escala, estado, hero }) {
+function IndCompactValue({ value, unidad, decimals = 0 }) {
   return (
-    <div className="ind-readout">
-      <div className="ind-value-row">
-        <span className={`ind-value${hero ? ' ind-value--hero' : ''}`}>{num(lectura.valor, escala.d)}</span>
-        <span className="ind-unit">{escala.unit}</span>
-        <span className="ind-value-row__icon">{iconoDe(meta, hero ? 22 : 15)}</span>
-      </div>
-      <div className="ind-readout__bar">
-        <span style={{ width: `${clamp((Number(lectura.valor) - escala.min) / (escala.max - escala.min)) * 100}%`, background: ESTADOS[estado]?.color || COLOR.accent }} />
-      </div>
-      <div className="ind-note">ÚLTIMA LECTURA · {ESTADOS[estado]?.label}</div>
+    <div className="ind-compact">
+      <span className="ind-compact__value">{num(value, decimals)}</span>
+      {unidad ? <span className="ind-compact__unit">{unidad}</span> : null}
     </div>
   );
 }
@@ -814,15 +930,6 @@ function IndSerie({ value }) {
   );
 }
 
-function IndCount({ value, unidad }) {
-  return (
-    <div className="ind-count">
-      <span className="ind-value ind-value--hero">{num(value, 0)}</span>
-      {unidad ? <span className="ind-unit">{unidad}</span> : null}
-    </div>
-  );
-}
-
 function IndWidget({ widget, bundle, index }) {
   const baseMeta = getWidgetRuntimeMeta(widget);
   const hero = index === 0;
@@ -841,7 +948,7 @@ function IndWidget({ widget, bundle, index }) {
 
     if (esValorTexto(lectura?.valor)) {
       return (
-        <IndPanel title={meta.label} code={null} estado="monitoreo" hero={hero}>
+        <IndPanel title={meta.label} code={null} estado="monitoreo" hero={hero} fondo={cfg.fondo} colores={cfg.colores} estilos={cfg.estilos}>
           <div className="ind-readout">
             <div className="ind-value-row">
               <span className={`ind-value${hero ? ' ind-value--hero' : ''}`}>{num(lectura.valor, 0)}</span>
@@ -860,7 +967,7 @@ function IndWidget({ widget, bundle, index }) {
 
     if (estado === 'sin') {
       return (
-        <IndPanel title={meta.label} code={null} estado="sin" hero={hero}>
+        <IndPanel title={meta.label} code={null} estado="sin" hero={hero} fondo={cfg.fondo} colores={cfg.colores} estilos={cfg.estilos}>
           <div className="ind-empty ind-empty--tall">
             <WifiOff size={hero ? 28 : 18} />
             <span>SIN SEÑAL</span>
@@ -870,18 +977,19 @@ function IndWidget({ widget, bundle, index }) {
     }
 
     const props = { meta, lectura, escala, estado, hero, tall: index === 1, cfg };
-    let body = <IndReadout {...props} />;
-    if (kind === 'rail') body = <IndRail {...props} />;
-    else if (kind === 'arc') body = <IndArc {...props} />;
-    else if (kind === 'segments') body = <IndSegments {...props} />;
-    else if (kind === 'tank') body = <IndTank {...props} />;
-    else if (kind === 'ratio') body = <IndRatio {...props} />;
-    else if (kind === 'line') body = <IndLine {...props} />;
-    else if (kind === 'semaforo') body = <IndSemaforo {...props} />;
-    else if (kind === 'contador') body = <IndContador {...props} />;
+    let body = <IndCompactValue value={lectura.valor} unidad={escala.unit} decimals={escala.d} />;
+    let compact = true;
+    if (kind === 'rail') { body = <IndRail {...props} />; compact = false; }
+    else if (kind === 'arc') { body = <IndArc {...props} />; compact = false; }
+    else if (kind === 'segments') { body = <IndSegments {...props} />; compact = false; }
+    else if (kind === 'tank') { body = <IndTank {...props} />; compact = false; }
+    else if (kind === 'ratio') { body = <IndRatio {...props} />; compact = false; }
+    else if (kind === 'line') { body = <IndLine {...props} />; compact = false; }
+    else if (kind === 'semaforo') { body = <IndSemaforo {...props} />; compact = false; }
+    else if (kind === 'contador') { body = <IndContador {...props} />; compact = false; }
 
     return (
-      <IndPanel title={meta.label} code={null} estado={estado} hero={hero}>
+      <IndPanel title={meta.label} code={null} estado={estado} hero={hero} compact={compact} fondo={cfg.fondo} colores={cfg.colores} estilos={cfg.estilos}>
         {body}
       </IndPanel>
     );
@@ -889,14 +997,15 @@ function IndWidget({ widget, bundle, index }) {
 
   const value = resolveWidgetValue(bundle, widget.key);
   const kind = kindDe(meta, cfg);
-  let body = <IndCount value={value} unidad={meta.unidad} />;
-  if (kind === 'table') body = <IndTable value={value} />;
-  else if (kind === 'ranking') body = <IndRanking value={value} unidad={meta.unidad} />;
-  else if (kind === 'serie') body = <IndSerie value={value} />;
-  else if (kind === 'ratio') body = <IndCount value={value?.pct_preventivo} unidad="%" />;
+  let body = <IndCompactValue value={value} unidad={meta.unidad} />;
+  let compact = true;
+  if (kind === 'table') { body = <IndTable value={value} />; compact = false; }
+  else if (kind === 'ranking') { body = <IndRanking value={value} unidad={meta.unidad} />; compact = false; }
+  else if (kind === 'serie') { body = <IndSerie value={value} />; compact = false; }
+  else if (kind === 'ratio') { body = <IndCompactValue value={value?.pct_preventivo} unidad="%" />; }
 
   return (
-    <IndPanel title={meta.label} code={null} estado="monitoreo" hero={hero}>
+    <IndPanel title={meta.label} code={null} estado="monitoreo" hero={hero} compact={compact} fondo={cfg.fondo} colores={cfg.colores} estilos={cfg.estilos}>
       {body}
     </IndPanel>
   );
@@ -913,49 +1022,15 @@ export default function SlideIndustrialScreen({ data, screen, isLoading }) {
     widgets: Array.isArray(base.widgets) ? base.widgets.filter((w) => w && w.visible !== false) : [],
   };
   const widgets = safe.widgets || [];
-  const actualizado = data?.telemetria?.actualizado;
-  const [ahora, setAhora] = React.useState(null);
-  React.useEffect(() => {
-    const tick = () => setAhora(Date.now());
-    tick();
-    const id = window.setInterval(tick, 5000);
-    return () => window.clearInterval(id);
-  }, [actualizado]);
-  const hace = actualizado && ahora ? Math.max(0, Math.round((ahora - new Date(actualizado).getTime()) / 1000)) : null;
-  const sinSenal = !isLoading && hace !== null && hace > 120;
-  const reloj = ahora
-    ? new Intl.DateTimeFormat('es-VE', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(ahora))
-    : '--:--';
-  const fecha = ahora
-    ? new Intl.DateTimeFormat('es-VE', { day: '2-digit', month: 'short', year: 'numeric' })
-      .format(new Date(ahora))
-      .toUpperCase()
-      .replace('.', '')
-    : '';
-  const estadoGlobal = isLoading || sinSenal ? 'sin' : 'ok';
   const gridClass = ['ind-grid'];
   if (widgets.length === 4) gridClass.push('ind-grid--four');
   if (widgets.length === 5) gridClass.push('ind-grid--five');
   if (widgets.length >= 7) gridClass.push('ind-grid--dense');
+  const useAbsolute = safe.layout === 'industrial' && widgets.some(hasRect);
+  const rects = useAbsolute ? computeRects(widgets) : [];
 
   return (
     <section className="ind-screen">
-      <header className="ind-head">
-        <div className="ind-head__brand">
-
-          <h2 className="ind-title">{safe.label}</h2>
-          <span className="ind-sub">{safe.code ? `${safe.code} · ` : ''}MONITOREO DE VARIABLES MQTT</span>
-        </div>
-        <div className="ind-head__meta">
-          {data?._demo ? <span className="ind-badge">SIMULACIÓN</span> : null}
-          <span className={`ind-led ind-led--${estadoGlobal}`} />
-          <span className="ind-clock">{reloj}</span>
-          <span className="ind-date">{fecha}</span>
-        </div>
-      </header>
-
-      <div className="ind-stripes" />
-
       {isLoading ? (
         <div className="ind-loading">
           <Activity size={20} />
@@ -965,6 +1040,27 @@ export default function SlideIndustrialScreen({ data, screen, isLoading }) {
         <div className="ind-empty ind-empty--tall">
           <AlertTriangle size={24} />
           <span>PANTALLA SIN WIDGETS CONFIGURADOS</span>
+        </div>
+      ) : useAbsolute ? (
+        <div className="ind-abs">
+          {widgets.map((w, i) => {
+            const r = rects[i];
+            const anim = w.animacion && w.animacion !== 'auto' ? ` ind-anim--${w.animacion}` : '';
+            return (
+              <div
+                key={`${w.key}-${i}`}
+                className={`ind-abs__slot${anim}`}
+                style={{
+                  left: `${r.x}%`,
+                  top: `${r.y}%`,
+                  width: `${r.w}%`,
+                  height: `${r.h}%`,
+                }}
+              >
+                <IndWidget widget={w} bundle={data} index={i} />
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div className={gridClass.join(' ')}>
@@ -983,23 +1079,6 @@ export default function SlideIndustrialScreen({ data, screen, isLoading }) {
           })}
         </div>
       )}
-
-      <footer className="ind-foot">
-        <span className="ind-foot__item">
-          {sinSenal ? <WifiOff size={12} /> : <Wifi size={12} />}
-          {sinSenal ? 'ENLACE INTERMITENTE' : 'ENLACE MQTT ESTABLE'}
-        </span>
-        <span className="ind-foot__item">EMPRESA 3 · MANTENIMIENTO</span>
-        <span className="ind-foot__item">
-          <Clock size={12} />
-          {actualizado ? `ACT. ${hace}s` : 'SIN TELEMETRÍA'}
-        </span>
-        <span className="ind-foot__legend">
-          <i className="dot dot--ok" />NORMAL
-          <i className="dot dot--warn" />ATENCIÓN
-          <i className="dot dot--danger" />ALARMA
-        </span>
-      </footer>
     </section>
   );
 }

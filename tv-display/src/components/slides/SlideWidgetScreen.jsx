@@ -694,10 +694,7 @@ export default function SlideWidgetScreen({ data, screen, isLoading }) {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
           <div>
-            <p style={{ fontSize: 10, fontWeight: 800, color: 'var(--col-text-muted)', letterSpacing: '0.12em', textTransform: 'uppercase', margin: 0 }}>
-              MANTENIMIENTO
-            </p>
-            <h2 style={{ fontSize: 20, margin: 0, color: 'var(--col-text-primary)', fontWeight: 900, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
+            <h2 style={{ fontSize: 26, margin: 0, color: 'var(--col-text-primary)', fontWeight: 900, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
               {safeScreen.label}
             </h2>
           </div>

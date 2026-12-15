@@ -13,6 +13,7 @@ router.use(verifyToken);
 router.get('/',              mantenimientoController.getAll);
 router.get('/resumen',       mantenimientoController.getResumen);
 router.get('/telemetria',    mantenimientoController.getTelemetria);
+router.get('/telemetria/history', mantenimientoController.getTelemetriaHistory);
 router.get('/mqtt-topics',   mantenimientoController.getMqttTopics);
 router.post('/mqtt-topics/:id/activar', authorize(ROLES.ADMIN, ROLES.EDITOR), mantenimientoController.activarMqttTopic);
 router.post('/mqtt-topics/:id/ignorar', authorize(ROLES.ADMIN, ROLES.EDITOR), mantenimientoController.ignorarMqttTopic);

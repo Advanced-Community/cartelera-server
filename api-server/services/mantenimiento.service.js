@@ -1,5 +1,5 @@
-// ============================================================
-// services/mantenimiento.service.js — Lógica de negocio mantenimiento
+﻿// ============================================================
+// services/mantenimiento.service.js â€” LÃ³gica de negocio mantenimiento
 // ============================================================
 const { pool } = require('../config/db');
 const mantenimientoRepository = require('../repositories/mantenimiento.repository');
@@ -12,13 +12,14 @@ const {
   ESTADOS_MANTENIMIENTO,
   TELEMETRIA_VARIABLES,
 } = require('../utils/mantenimiento.constants');
+const influxTelemetry = require('./influx-telemetry.service');
 
 const ESTADOS_ABIERTOS = ['abierta', 'en_progreso', 'en_espera'];
 const EMPRESA_MANTENIMIENTO = 3;
 const TELEMETRIA_TTL_SEGUNDOS = 120;
 
-// Acepta números y también textos de estado (RUN, BAJO, conectado...).
-// Los numéricos se normalizan para seguir aplicando umbrales; el resto se
+// Acepta nÃºmeros y tambiÃ©n textos de estado (RUN, BAJO, conectado...).
+// Los numÃ©ricos se normalizan para seguir aplicando umbrales; el resto se
 // conserva como string para mostrarlo tal cual en la cartelera.
 function parseValorTelemetria(raw) {
   if (raw === null || raw === undefined) return { valor: null, numerico: false };
@@ -35,7 +36,7 @@ function parseValorTelemetria(raw) {
   return { valor: texto.slice(0, 255), numerico: false };
 }
 
-// Índice topic/alias -> variable canónica, para que Node-RED pueda mandar
+// Ãndice topic/alias -> variable canÃ³nica, para que Node-RED pueda mandar
 // "IGSA/rpm" sin que la API tenga que conocer nombres de topics.
 function buildTelemetriaAlias(extras = []) {
   const acc = TELEMETRIA_VARIABLES.reduce((map, v) => {
@@ -76,14 +77,14 @@ async function getTelemetriaAlias(empresa_id = EMPRESA_MANTENIMIENTO) {
 }
 
 class MantenimientoService {
-  // ── Utilidades de auditoría ────────────────────────────────────
+  // â”€â”€ Utilidades de auditorÃ­a â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async _log(usuarioId, accion, descripcion, tipo = 'info') {
     try {
       await pool.execute(
         'INSERT INTO logs_actividad (usuario_id, accion, descripcion, tipo) VALUES (?, ?, ?, ?)',
         [usuarioId || null, accion, descripcion, tipo]
       );
-    } catch (_) { /* la auditoría no debe bloquear la operación */ }
+    } catch (_) { /* la auditorÃ­a no debe bloquear la operaciÃ³n */ }
   }
 
   _validarDatos(data, parcial = false) {
@@ -93,17 +94,17 @@ class MantenimientoService {
       }
     }
     if (data.tipo !== undefined && !TIPOS_MANTENIMIENTO.includes(data.tipo)) {
-      throw new AppError(`Tipo inválido. Válidos: ${TIPOS_MANTENIMIENTO.join(', ')}.`, HTTP_STATUS.BAD_REQUEST);
+      throw new AppError(`Tipo invÃ¡lido. VÃ¡lidos: ${TIPOS_MANTENIMIENTO.join(', ')}.`, HTTP_STATUS.BAD_REQUEST);
     }
     if (data.prioridad !== undefined && !PRIORIDADES_MANTENIMIENTO.includes(data.prioridad)) {
-      throw new AppError(`Prioridad inválida. Válidas: ${PRIORIDADES_MANTENIMIENTO.join(', ')}.`, HTTP_STATUS.BAD_REQUEST);
+      throw new AppError(`Prioridad invÃ¡lida. VÃ¡lidas: ${PRIORIDADES_MANTENIMIENTO.join(', ')}.`, HTTP_STATUS.BAD_REQUEST);
     }
     if (data.estado !== undefined && !ESTADOS_MANTENIMIENTO.includes(data.estado)) {
-      throw new AppError(`Estado inválido. Válidos: ${ESTADOS_MANTENIMIENTO.join(', ')}.`, HTTP_STATUS.BAD_REQUEST);
+      throw new AppError(`Estado invÃ¡lido. VÃ¡lidos: ${ESTADOS_MANTENIMIENTO.join(', ')}.`, HTTP_STATUS.BAD_REQUEST);
     }
   }
 
-  // ── CRUD ────────────────────────────────────────────────────────
+  // â”€â”€ CRUD â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async getAll({ empresa_id, estado, tipo, equipo, desde, hasta, usuario }) {
     return mantenimientoRepository.findAll({ empresa_id, estado, tipo, equipo, desde, hasta });
   }
@@ -137,8 +138,8 @@ class MantenimientoService {
   }
 
   /**
-   * Código de OT manual si se envía uno; si llega vacío usa `fallback`
-   * (edición) o lo genera automáticamente (alta).
+   * CÃ³digo de OT manual si se envÃ­a uno; si llega vacÃ­o usa `fallback`
+   * (ediciÃ³n) o lo genera automÃ¡ticamente (alta).
    */
   async _resolverCodigoOt(empresa_id, codigoSolicitado, { excludeId = null, fallback = null } = {}) {
     const manual = typeof codigoSolicitado === 'string' ? codigoSolicitado.trim() : '';
@@ -146,10 +147,10 @@ class MantenimientoService {
       return fallback !== null ? fallback : this._generarCodigoOt(empresa_id);
     }
     if (manual.length > 50) {
-      throw new AppError('El código de OT no puede superar 50 caracteres.', HTTP_STATUS.BAD_REQUEST);
+      throw new AppError('El cÃ³digo de OT no puede superar 50 caracteres.', HTTP_STATUS.BAD_REQUEST);
     }
     if (await this._existeCodigoOt(empresa_id, manual, excludeId)) {
-      throw new AppError(`El código de OT "${manual}" ya existe en esta empresa.`, HTTP_STATUS.CONFLICT);
+      throw new AppError(`El cÃ³digo de OT "${manual}" ya existe en esta empresa.`, HTTP_STATUS.CONFLICT);
     }
     return manual;
   }
@@ -174,12 +175,12 @@ class MantenimientoService {
     this._validarDatos({ ...actual, ...data }, true);
 
     const next = { ...actual, ...data };
-    // Control de fechas según estado
+    // Control de fechas segÃºn estado
     if (next.estado === 'en_progreso' && !next.fecha_inicio) next.fecha_inicio = new Date();
     if (next.estado === 'cerrada' && !next.fecha_fin) next.fecha_fin = new Date();
     if (next.estado !== 'cerrada') next.fecha_fin = null;
 
-    // Cálculo de horas de detención (solo si hay inicio y fin)
+    // CÃ¡lculo de horas de detenciÃ³n (solo si hay inicio y fin)
     if (next.fecha_inicio && next.fecha_fin) {
       const ms = new Date(next.fecha_fin).getTime() - new Date(next.fecha_inicio).getTime();
       next.horas_detencion = Math.max(0, Math.round((ms / 3600000) * 100) / 100);
@@ -204,7 +205,7 @@ class MantenimientoService {
       fecha_fin: next.fecha_fin,
       horas_detencion: next.horas_detencion
     });
-    await this._log(usuario?.id, 'mantenimiento.actualizar', `OT #${id} → estado=${updated.estado}, prioridad=${updated.prioridad}`, 'success');
+    await this._log(usuario?.id, 'mantenimiento.actualizar', `OT #${id} â†’ estado=${updated.estado}, prioridad=${updated.prioridad}`, 'success');
     return updated;
   }
 
@@ -215,7 +216,7 @@ class MantenimientoService {
     return res;
   }
 
-  // ── Técnicos encargados (lista editable para asignar OTs) ──────
+  // â”€â”€ TÃ©cnicos encargados (lista editable para asignar OTs) â”€â”€â”€â”€â”€â”€
   async getTecnicos(empresa_id, soloActivos = false) {
     return mantenimientoRepository.getTecnicos(empresa_id, soloActivos);
   }
@@ -223,28 +224,28 @@ class MantenimientoService {
   async addTecnico(empresa_id, nombre, usuario) {
     const result = await mantenimientoRepository.addTecnico(empresa_id, nombre);
     if (result.reactivado) {
-      await this._log(usuario?.id, 'mantenimiento.tecnico_reactivar', `Técnico reactivado: ${result.nombre}`, 'warning');
+      await this._log(usuario?.id, 'mantenimiento.tecnico_reactivar', `TÃ©cnico reactivado: ${result.nombre}`, 'warning');
     } else {
-      await this._log(usuario?.id, 'mantenimiento.tecnico_crear', `Técnico creado: ${result.nombre}`);
+      await this._log(usuario?.id, 'mantenimiento.tecnico_crear', `TÃ©cnico creado: ${result.nombre}`);
     }
     return result;
   }
 
   async updateTecnico(id, empresa_id, data, usuario) {
     const updated = await mantenimientoRepository.updateTecnico(id, empresa_id, data);
-    if (!updated) throw new AppError('Técnico no encontrado.', HTTP_STATUS.NOT_FOUND);
-    await this._log(usuario?.id, 'mantenimiento.tecnico_actualizar', `Técnico #${id} → ${updated.nombre} (activo=${updated.activo})`);
+    if (!updated) throw new AppError('TÃ©cnico no encontrado.', HTTP_STATUS.NOT_FOUND);
+    await this._log(usuario?.id, 'mantenimiento.tecnico_actualizar', `TÃ©cnico #${id} â†’ ${updated.nombre} (activo=${updated.activo})`);
     return updated;
   }
 
   async removeTecnico(id, empresa_id, usuario) {
     const res = await mantenimientoRepository.removeTecnico(id, empresa_id);
-    if (!res.affectedRows) throw new AppError('El técnico no existe o ya fue eliminado.', HTTP_STATUS.NOT_FOUND);
-    await this._log(usuario?.id, 'mantenimiento.tecnico_eliminar', `Técnico #${id} eliminado`, 'warning');
+    if (!res.affectedRows) throw new AppError('El tÃ©cnico no existe o ya fue eliminado.', HTTP_STATUS.NOT_FOUND);
+    await this._log(usuario?.id, 'mantenimiento.tecnico_eliminar', `TÃ©cnico #${id} eliminado`, 'warning');
     return res;
   }
 
-  // ── Ingesta desde el ERP / Node-RED (contrato SYSMAN) ───────────
+  // â”€â”€ Ingesta desde el ERP / Node-RED (contrato SYSMAN) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // Mapeo tolerante: acepta tanto las claves del ERP (SYSMAN) como las normalizadas.
   _equipoDe(item) {
     const raw = item['CORRECTIVOS.EQU'] || item.EQU || item.equipo || 'SIN_EQUIPO';
@@ -277,8 +278,8 @@ class MantenimientoService {
     return raw ? String(raw).trim() : null;
   }
 
-  // La ingesta no fija prioridad ni estado: el ERP no los envía y el dato
-  // se completa luego desde el admin (o en la gestión de la OT).
+  // La ingesta no fija prioridad ni estado: el ERP no los envÃ­a y el dato
+  // se completa luego desde el admin (o en la gestiÃ³n de la OT).
   async _insertarSolicitud(conn, item, tipo, empresa_id) {
     const equipo = this._equipoDe(item);
     const descripcion = this._descripcionDe(item).slice(0, 2000);
@@ -337,7 +338,7 @@ class MantenimientoService {
     }
   }
 
-  // ── Bundle de KPIs (una sola request alimenta todos los widgets) ──
+  // â”€â”€ Bundle de KPIs (una sola request alimenta todos los widgets) â”€â”€
   async getBundleKPIs(empresa_id = EMPRESA_MANTENIMIENTO, mes, maquina_id = null) {
     const targetMes = mes || new Date().toISOString().slice(0, 7);
     const conteos = await mantenimientoRepository.getConteoPorEstado(empresa_id, ESTADOS_ABIERTOS.concat(['cerrada']));
@@ -385,12 +386,12 @@ class MantenimientoService {
     };
   }
 
-  // ── Telemetría de máquinas ───────────────────────────────────
+  // â”€â”€ TelemetrÃ­a de mÃ¡quinas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   /**
    * Bloque `telemetria` del bundle.
-   * @param maquina_id Si la TV está atada a una máquina se filtran sus valores;
+   * @param maquina_id Si la TV estÃ¡ atada a una mÃ¡quina se filtran sus valores;
    *   si no (o si es -1, el valor centinela del admin), se incluyen todas las
-   *   máquinas de la empresa agrupadas por variable.
+   *   mÃ¡quinas de la empresa agrupadas por variable.
    */
   async getTelemetria(empresa_id = EMPRESA_MANTENIMIENTO, maquina_id = null) {
     const filas = await mantenimientoRepository.getTelemetria(empresa_id, maquina_id);
@@ -440,10 +441,14 @@ class MantenimientoService {
     };
   }
 
+  async getTelemetriaHistory(empresa_id = EMPRESA_MANTENIMIENTO, opts = {}) {
+    return influxTelemetry.queryTelemetriaHistory({ empresa_id, ...opts });
+  }
+
   /**
-   * POST público de telemetría. Acepta un lote de lecturas y hace upsert
-   * (una fila por máquina+variable). El IGSA publica cada 5 s, por eso el
-   * flujo de Node-RED debe aplicar throttle antes de llamar aquí.
+   * POST pÃºblico de telemetrÃ­a. Acepta un lote de lecturas y hace upsert
+   * (una fila por mÃ¡quina+variable). El IGSA publica cada 5 s, por eso el
+   * flujo de Node-RED debe aplicar throttle antes de llamar aquÃ­.
    */
   async ingestTelemetria(body, empresa_id = EMPRESA_MANTENIMIENTO) {
     const lecturas = Array.isArray(body) ? body : body?.lecturas;
@@ -451,10 +456,10 @@ class MantenimientoService {
       throw new AppError('Se espera un arreglo "lecturas" con al menos un elemento.', HTTP_STATUS.BAD_REQUEST);
     }
     if (lecturas.length > 200) {
-      throw new AppError('Máximo 200 lecturas por lote.', HTTP_STATUS.BAD_REQUEST);
+      throw new AppError('MÃ¡ximo 200 lecturas por lote.', HTTP_STATUS.BAD_REQUEST);
     }
 
-    // Caché de resolución de máquinas y umbrales dentro del lote.
+    // CachÃ© de resoluciÃ³n de mÃ¡quinas y umbrales dentro del lote.
     const maquinasCache = new Map();
     const umbralesCache = new Map();
     const resolverMaquina = async (ref) => {
@@ -476,11 +481,11 @@ class MantenimientoService {
     let ultimaLectura = null;
     const errores = [];
     // Detalle crudo de lo aceptado en el lote (topic MQTT original incluido):
-    // alimenta la vista "MQTT EN VIVO" de la cartelera vía socket.
+    // alimenta la vista "MQTT EN VIVO" de la cartelera vÃ­a socket.
     const detalleLote = [];
-    // Último valor aceptado por variable del lote — se emite por socket al
+    // Ãšltimo valor aceptado por variable del lote â€” se emite por socket al
     // final de la ingesta para que la cartelera se refresque al instante
-    // (los parámetros eléctricos cambian cada segundo; el polling de 15 s
+    // (los parÃ¡metros elÃ©ctricos cambian cada segundo; el polling de 15 s
     // queda como respaldo).
     const ultimasPorVariable = {};
 
@@ -492,19 +497,19 @@ class MantenimientoService {
         errores.push({ variable: l?.variable ?? null, motivo: 'variable no reconocida' });
         continue;
       }
-      // La máquina puede venir en la lectura o a nivel de lote (nombre o id).
+      // La mÃ¡quina puede venir en la lectura o a nivel de lote (nombre o id).
       const refMaquina = l?.maquina ?? l?.maquina_id ?? body?.maquina ?? body?.maquina_id;
       const maquina = await resolverMaquina(refMaquina);
       if (!maquina) {
         descartadas++;
-        errores.push({ maquina: refMaquina ?? null, variable: def.variable, motivo: 'máquina no encontrada' });
+        errores.push({ maquina: refMaquina ?? null, variable: def.variable, motivo: 'mÃ¡quina no encontrada' });
         continue;
       }
       const leido = parseValorTelemetria(l.valor);
       const valor = leido.valor;
       if (valor === null) {
         descartadas++;
-        errores.push({ maquina: maquina.nombre, variable: def.variable, motivo: 'valor vacío' });
+        errores.push({ maquina: maquina.nombre, variable: def.variable, motivo: 'valor vacÃ­o' });
         continue;
       }
 
@@ -525,6 +530,24 @@ class MantenimientoService {
     }
 
     if (aceptadas > 0) {
+      // Historial en InfluxDB (no bloqueante para la ingesta).
+      try {
+        influxTelemetry.writeTelemetriaPoints(
+          detalleLote.map((d) => ({
+            empresa_id,
+            variable_key: d.variable,
+            topic: d.topic,
+            maquina: d.maquina,
+            valor: d.valor,
+            unidad: d.unidad,
+            ts: ultimaLectura || new Date(),
+          }))
+        );
+        void influxTelemetry.flushInflux();
+      } catch (influxError) {
+        console.warn('[telemetria] influx write error:', influxError.message);
+      }
+
       try {
         const io = getIO();
         if (io) {
@@ -533,7 +556,6 @@ class MantenimientoService {
             aceptadas,
             ts: (ultimaLectura || new Date()).toISOString(),
           });
-          // Flujo crudo con el topic MQTT original: diagnóstico en vivo.
           io.emit('telemetria-live', {
             ts: (ultimaLectura || new Date()).toISOString(),
             lecturas: detalleLote,
@@ -541,7 +563,6 @@ class MantenimientoService {
           });
         }
       } catch (socketError) {
-        // El socket es una optimización: si no está listo, el polling cubre.
         console.warn('[telemetria] socket no disponible para push:', socketError.message);
       }
     }
@@ -555,7 +576,7 @@ class MantenimientoService {
     };
   }
 
-  // ── Umbrales por máquina (configuración de alertas) ─────────
+  // â”€â”€ Umbrales por mÃ¡quina (configuraciÃ³n de alertas) â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async getUmbrales(empresa_id, maquina_id = null) {
     return await mantenimientoRepository.getUmbrales(empresa_id, maquina_id);
   }
@@ -563,26 +584,26 @@ class MantenimientoService {
   async setUmbral(empresa_id, payload, usuario) {
     const def = TELEMETRIA_ALIAS[String(payload?.variable ?? '').toUpperCase()];
     if (!def) {
-      throw new AppError('Variable de telemetría no reconocida.', HTTP_STATUS.BAD_REQUEST);
+      throw new AppError('Variable de telemetrÃ­a no reconocida.', HTTP_STATUS.BAD_REQUEST);
     }
     const maquina = await mantenimientoRepository.getMaquinaPorNombreOCodigo(empresa_id, payload.maquina ?? payload.maquina_id);
     if (!maquina) {
-      throw new AppError('Máquina no encontrada para la empresa indicada.', HTTP_STATUS.BAD_REQUEST);
+      throw new AppError('MÃ¡quina no encontrada para la empresa indicada.', HTTP_STATUS.BAD_REQUEST);
     }
     const num = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
     const minimo = num(payload.minimo);
     const maximo = num(payload.maximo);
-    if (minimo !== null && !Number.isFinite(minimo)) throw new AppError('El mínimo no es numérico.', HTTP_STATUS.BAD_REQUEST);
-    if (maximo !== null && !Number.isFinite(maximo)) throw new AppError('El máximo no es numérico.', HTTP_STATUS.BAD_REQUEST);
+    if (minimo !== null && !Number.isFinite(minimo)) throw new AppError('El mÃ­nimo no es numÃ©rico.', HTTP_STATUS.BAD_REQUEST);
+    if (maximo !== null && !Number.isFinite(maximo)) throw new AppError('El mÃ¡ximo no es numÃ©rico.', HTTP_STATUS.BAD_REQUEST);
     if (minimo !== null && maximo !== null && minimo > maximo) {
-      throw new AppError('El mínimo no puede ser mayor que el máximo.', HTTP_STATUS.BAD_REQUEST);
+      throw new AppError('El mÃ­nimo no puede ser mayor que el mÃ¡ximo.', HTTP_STATUS.BAD_REQUEST);
     }
     const result = await mantenimientoRepository.setUmbral(maquina.id, def.variable, minimo, maximo, !!payload.activa);
     await this._log(usuario?.id, 'mantenimiento.umbral_telemetria', `Umbral ${def.variable} de ${maquina.nombre}: min=${minimo} max=${maximo} activa=${!!payload.activa}`);
     return result;
   }
 
-  // ── Plantilla de pantallas por empresa (editor de contenido de TV) ──
+  // â”€â”€ Plantilla de pantallas por empresa (editor de contenido de TV) â”€â”€
   async getEmpresaTemplate(empresa_id) {
     return await mantenimientoRepository.getEmpresaTemplate(empresa_id);
   }

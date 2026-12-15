@@ -64,6 +64,7 @@ import {
   type PreviewScreen,
   type PreviewUmbrales,
   type PreviewWidget,
+  type PreviewRect,
 } from "@/components/tv-preview";
 
 
@@ -125,6 +126,10 @@ type UmbralesConfig = {
 
 
 
+type EstadoEstilo = { fondo: string; fuente: string };
+
+type EstiloEstados = Record<"normal" | "aviso" | "critico", EstadoEstilo>;
+
 type VariableConfig = {
 
   label: string;
@@ -141,7 +146,21 @@ type VariableConfig = {
 
   animacion: string;
 
+  x?: number | null;
+
+  y?: number | null;
+
+  w?: number | null;
+
+  h?: number | null;
+
   umbrales: UmbralesConfig;
+
+  fondo: string;
+
+  colores: { normal: string; aviso: string; critico: string };
+
+  estilos: EstiloEstados;
 
   screenId: string;
 
@@ -167,6 +186,14 @@ type WidgetSlot = {
 
   animacion?: string;
 
+  x?: number | null;
+
+  y?: number | null;
+
+  w?: number | null;
+
+  h?: number | null;
+
   tipo?: string;
 
   label?: string;
@@ -176,6 +203,12 @@ type WidgetSlot = {
   icono?: string;
 
   umbrales?: unknown;
+
+  fondo?: string | null;
+
+  colores?: { normal?: string | null; aviso?: string | null; critico?: string | null } | null;
+
+  estilos?: EstiloEstados | null;
 
 };
 
@@ -193,6 +226,8 @@ type ScreenDef = {
 
   code?: string;
 
+  resumen?: boolean;
+
   widgets: WidgetSlot[];
 
 };
@@ -208,6 +243,8 @@ type SlidesConfig = {
   config_version?: number;
 
   slide_duration_ms?: number;
+
+  topbar?: { scale?: number };
 
   complemento?: unknown;
 
@@ -281,6 +318,73 @@ const EMPRESA_MANTENIMIENTO = 3;
 
 const PAGE_SIZE = 10;
 
+const OVERVIEW_HEIGHT_PATTERN = [1, 1.2, 0.85, 1.1, 0.9, 1.25, 1.05, 1.15];
+
+const OVERVIEW_COL_PATTERNS = [
+  [1, 1, 1, 1, 1, 1],
+  [1.5, 1, 0.8, 1.2],
+  [0.8, 1.25, 1, 1.45],
+  [1.1, 0.75, 1.3, 1],
+  [1, 1.6, 0.9, 1.1, 0.8],
+];
+
+export function overviewRects(count: number): PreviewRect[] {
+  if (!count || count <= 0) return [];
+
+  const rows = Math.min(count, Math.max(1, Math.round(count / 4)));
+  const counts: number[] = [];
+  let remaining = count;
+  for (let i = 0; i < rows; i += 1) {
+    const rowsLeft = rows - i;
+    const take = Math.ceil(remaining / rowsLeft);
+    counts.push(take);
+    remaining -= take;
+  }
+
+  const weights = counts.map((_, i) => OVERVIEW_HEIGHT_PATTERN[i % OVERVIEW_HEIGHT_PATTERN.length]);
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+
+  const rowTops: number[] = [];
+  let acc = 0;
+  for (let r = 0; r < rows; r += 1) {
+    rowTops.push(Number(acc.toFixed(3)));
+    acc += (weights[r] / totalWeight) * 100;
+  }
+  rowTops.push(100);
+
+  const rects: PreviewRect[] = [];
+
+  for (let r = 0; r < rows; r += 1) {
+    const perRow = counts[r];
+    if (perRow <= 0) continue;
+    const y = rowTops[r];
+    const rowHeight = Number((rowTops[r + 1] - y).toFixed(3));
+    const pattern = OVERVIEW_COL_PATTERNS[r % OVERVIEW_COL_PATTERNS.length];
+    const colWeights = Array.from({ length: perRow }, (_, c) => pattern[c % pattern.length]);
+    const totalCol = colWeights.reduce((a, b) => a + b, 0);
+    const colBounds: number[] = [0];
+    let cacc = 0;
+
+    for (let c = 0; c < perRow; c += 1) {
+      cacc += (colWeights[c] / totalCol) * 100;
+      colBounds.push(c === perRow - 1 ? 100 : Number(cacc.toFixed(3)));
+    }
+
+    for (let c = 0; c < perRow; c += 1) {
+      const x = colBounds[c];
+      const right = colBounds[c + 1];
+      rects.push({
+        x,
+        y,
+        w: Number((right - x).toFixed(3)),
+        h: rowHeight,
+      });
+    }
+  }
+
+  return rects;
+}
+
 const RANGOS: { key: keyof UmbralesConfig; label: string; color: string }[] = [
 
   { key: "normal", label: "Normal", color: "text-emerald-500" },
@@ -290,6 +394,161 @@ const RANGOS: { key: keyof UmbralesConfig; label: string; color: string }[] = [
   { key: "critico", label: "Crítico", color: "text-red-500" },
 
 ];
+
+const COLORES_ALERTA_DEFECTO: Record<keyof UmbralesConfig, string> = {
+  normal: "#34d399",
+  aviso: "#f5b301",
+  critico: "#ff5a4f",
+};
+
+const PALETA_FONDOS = [
+  "#0f1416",
+  "#111718",
+  "#1b2224",
+  "#182022",
+  "#1d2b3a",
+  "#10241c",
+  "#2a1e12",
+  "#2b1414",
+  "#241a33",
+  "#0b2b33",
+  "#3a2f0b",
+  "#202a2e",
+];
+
+const PALETA_ALERTAS = [
+  "#34d399",
+  "#22c55e",
+  "#f5b301",
+  "#f59e0b",
+  "#ff5a4f",
+  "#ef4444",
+  "#3b82f6",
+  "#22d3ee",
+  "#a855f7",
+  "#ec4899",
+  "#84cc16",
+  "#e2e8f0",
+];
+
+const PALETA_FUENTE = [
+  "#f8fafc",
+  "#e2e8f0",
+  "#a1a1aa",
+  "#34d399",
+  "#22c55e",
+  "#f5b301",
+  "#f59e0b",
+  "#ff5a4f",
+  "#ef4444",
+  "#3b82f6",
+  "#22d3ee",
+  "#a855f7",
+];
+
+const ESTADOS_ESTILO: { key: keyof EstiloEstados; label: string }[] = [
+  { key: "normal", label: "Normal" },
+  { key: "aviso", label: "Advertencia" },
+  { key: "critico", label: "Crítico" },
+];
+
+const estilosVacios = (): EstiloEstados => ({
+  normal: { fondo: "", fuente: "" },
+  aviso: { fondo: "", fuente: "" },
+  critico: { fondo: "", fuente: "" },
+});
+
+const normalizarEstilos = (value?: EstiloEstados | null): EstiloEstados => {
+  const base = estilosVacios();
+  if (!value) return base;
+  (["normal", "aviso", "critico"] as const).forEach((key) => {
+    base[key] = {
+      fondo: value[key]?.fondo ?? "",
+      fuente: value[key]?.fuente ?? "",
+    };
+  });
+  return base;
+};
+
+function ColorPalette({
+  label,
+  value,
+  onChange,
+  palette,
+  allowEmpty = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (color: string) => void;
+  palette: string[];
+  allowEmpty?: boolean;
+}) {
+  const current = (value || "").toLowerCase();
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between">
+        <label className="text-[8px] font-black uppercase tracking-widest text-muted-foreground">{label}</label>
+        {allowEmpty ? (
+          <button
+            type="button"
+            onClick={() => onChange("")}
+            className={cn(
+              "text-[8px] font-black uppercase tracking-widest transition",
+              value ? "text-muted-foreground hover:text-brand" : "text-brand"
+            )}
+          >
+            Automático
+          </button>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {allowEmpty ? (
+          <button
+            type="button"
+            title="Sin color (automático)"
+            onClick={() => onChange("")}
+            className={cn(
+              "flex h-6 w-6 items-center justify-center rounded-md border text-[9px] font-black text-muted-foreground transition",
+              current === "" ? "border-brand ring-2 ring-brand/40" : "border-dashed border-zinc-300 dark:border-white/20"
+            )}
+          >
+            /
+          </button>
+        ) : null}
+        {palette.map((color) => {
+          const activo = current === color.toLowerCase();
+          return (
+            <button
+              key={color}
+              type="button"
+              title={color}
+              onClick={() => onChange(color)}
+              className={cn(
+                "h-6 w-6 rounded-md border transition",
+                activo
+                  ? "border-white/60 ring-2 ring-brand/50 dark:border-white/60"
+                  : "border-black/10 hover:scale-110 dark:border-white/10"
+              )}
+              style={{ background: color }}
+            />
+          );
+        })}
+        <label
+          className="relative flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-dashed border-zinc-300 text-[10px] font-black text-muted-foreground transition hover:border-brand hover:text-brand dark:border-white/20"
+          title="Color personalizado"
+        >
+          <input
+            type="color"
+            value={value || "#000000"}
+            onChange={(event) => onChange(event.target.value)}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          />
+          +
+        </label>
+      </div>
+    </div>
+  );
+}
 
 
 
@@ -541,6 +800,14 @@ function buildRows(config: SlidesConfig, catalogo: Catalog | null): VariableRow[
 
       size: raw?.size ?? found?.widget.size ?? "auto",
 
+      x: raw?.x ?? found?.widget.x ?? null,
+
+      y: raw?.y ?? found?.widget.y ?? null,
+
+      w: raw?.w ?? found?.widget.w ?? null,
+
+      h: raw?.h ?? found?.widget.h ?? null,
+
       animacion:
 
         raw?.animacion && raw.animacion !== "auto"
@@ -566,6 +833,16 @@ function buildRows(config: SlidesConfig, catalogo: Catalog | null): VariableRow[
         }
 
       ),
+
+      fondo: raw?.fondo ?? found?.widget.fondo ?? "",
+
+      colores: {
+        normal: raw?.colores?.normal ?? found?.widget.colores?.normal ?? COLORES_ALERTA_DEFECTO.normal,
+        aviso: raw?.colores?.aviso ?? found?.widget.colores?.aviso ?? COLORES_ALERTA_DEFECTO.aviso,
+        critico: raw?.colores?.critico ?? found?.widget.colores?.critico ?? COLORES_ALERTA_DEFECTO.critico,
+      },
+
+      estilos: normalizarEstilos(raw?.estilos ?? found?.widget.estilos),
 
       screenId: raw?.screenId ?? found?.screenId ?? pantallas[0]?.id ?? "",
 
@@ -777,11 +1054,69 @@ function VariableEditorDrawer({
             </div>
           </div>
 
+          <div className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
+            <ColorPalette
+              label="Color de fondo del widget"
+              value={cfg.fondo}
+              onChange={(color) => onUpdate(def.key, { fondo: color })}
+              palette={PALETA_FONDOS}
+              allowEmpty
+            />
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="text-[9px] font-black uppercase tracking-widest text-brand">Color por estado (fondo y fuente)</p>
+              <button
+                type="button"
+                onClick={() => onUpdate(def.key, { estilos: estilosVacios() })}
+                className="text-[8px] font-black uppercase tracking-widest text-muted-foreground transition hover:text-brand"
+              >
+                Restablecer
+              </button>
+            </div>
+            {ESTADOS_ESTILO.map(({ key, label }) => (
+              <div key={key} className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
+                <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-foreground">
+                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: cfg.colores[key] }} />
+                  {label}
+                </p>
+                <div className="mt-2 space-y-2">
+                  <ColorPalette
+                    label="Fondo"
+                    value={cfg.estilos[key].fondo}
+                    onChange={(color) =>
+                      onUpdate(def.key, {
+                        estilos: { ...cfg.estilos, [key]: { ...cfg.estilos[key], fondo: color } },
+                      })
+                    }
+                    palette={PALETA_FONDOS}
+                    allowEmpty
+                  />
+                  <ColorPalette
+                    label="Color de fuente"
+                    value={cfg.estilos[key].fuente}
+                    onChange={(color) =>
+                      onUpdate(def.key, {
+                        estilos: { ...cfg.estilos, [key]: { ...cfg.estilos[key], fuente: color } },
+                      })
+                    }
+                    palette={PALETA_FUENTE}
+                    allowEmpty
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
           <div className="space-y-2">
             <p className="text-[9px] font-black uppercase tracking-widest text-brand">Umbrales y alertas visuales</p>
             {RANGOS.map(({ key, label, color }) => (
               <div key={key} className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
-                <p className={cn("text-[9px] font-black uppercase tracking-widest", color)}>{label}</p>
+                <p className={cn("flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest", color)}>
+                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: cfg.colores[key] }} />
+                  {label}
+                </p>
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   <Input
                     type="number"
@@ -796,6 +1131,14 @@ function VariableEditorDrawer({
                     value={cfg.umbrales[key].max ?? ""}
                     onChange={(event) => onUpdateUmbral(def.key, key, "max", event.target.value)}
                     className="h-9 bg-background text-xs dark:bg-zinc-950"
+                  />
+                </div>
+                <div className="mt-2">
+                  <ColorPalette
+                    label="Color de la alerta"
+                    value={cfg.colores[key]}
+                    onChange={(valor) => onUpdate(def.key, { colores: { ...cfg.colores, [key]: valor } })}
+                    palette={PALETA_ALERTAS}
                   />
                 </div>
               </div>
@@ -904,7 +1247,7 @@ export function TvVariablesConfigurator() {
 
     try {
 
-      const res = await fetch(`${API_BASE_URL}/mantenimiento/mqtt-topics?empresa_id=${EMPRESA_MANTENIMIENTO}`, { headers: authHeaders() });
+      const res = await fetch(`${API_BASE_URL}/mantenimiento/mqtt-topics?empresa_id=${EMPRESA_MANTENIMIENTO}&estado=nuevo`, { headers: authHeaders() });
 
       const json = await res.json();
 
@@ -1156,6 +1499,44 @@ export function TvVariablesConfigurator() {
       const widgets: PreviewWidget[] = [];
       const seen = new Set<string>();
 
+      if (screen.resumen) {
+        const visibles = rows
+          .filter(({ cfg }) => cfg.visible)
+          .slice()
+          .sort(
+            (a, b) =>
+              (a.cfg.order ?? 0) - (b.cfg.order ?? 0) || a.def.key.localeCompare(b.def.key)
+          );
+        const rects = overviewRects(visibles.length);
+
+        visibles.forEach(({ def, cfg }, index) => {
+          const rect = rects[index];
+
+          widgets.push({
+            key: def.key,
+            label: cfg.label || def.label,
+            unidad: cfg.unidad || def.unidad || "",
+            icono: cfg.icono || iconoPorDefecto(def),
+            formato: cfg.formato,
+            tipo: cfg.tipo,
+            size: cfg.size,
+            x: rect ? rect.x : null,
+            y: rect ? rect.y : null,
+            w: rect ? rect.w : null,
+            h: rect ? rect.h : null,
+            order: index,
+            umbrales: cfg.umbrales as PreviewUmbrales,
+            fondo: cfg.fondo,
+            colores: cfg.colores,
+            estilos: cfg.estilos,
+            variable: def.variable || def.key,
+            telemetria: true,
+          });
+        });
+
+        return { id: screen.id, label: screen.label, layout: screen.layout, widgets, resumen: true };
+      }
+
       (screen.widgets || []).forEach((widget) => {
         const row = rowByKey.get(widget.key);
 
@@ -1169,8 +1550,15 @@ export function TvVariablesConfigurator() {
             formato: row.cfg.formato,
             tipo: row.cfg.tipo,
             size: row.cfg.size,
+            x: row.cfg.x,
+            y: row.cfg.y,
+            w: row.cfg.w,
+            h: row.cfg.h,
             order: row.cfg.order,
             umbrales: row.cfg.umbrales as PreviewUmbrales,
+            fondo: row.cfg.fondo,
+            colores: row.cfg.colores,
+            estilos: row.cfg.estilos,
             variable: row.def.variable || widget.key,
             telemetria: true,
           });
@@ -1186,8 +1574,15 @@ export function TvVariablesConfigurator() {
           formato: widget.formato || "big-number",
           tipo: widget.tipo || "auto",
           size: widget.size,
+          x: widget.x,
+          y: widget.y,
+          w: widget.w,
+          h: widget.h,
           order: widget.order ?? 0,
           umbrales: (widget.umbrales as PreviewUmbrales) ?? undefined,
+          fondo: widget.fondo ?? null,
+          colores: widget.colores ?? null,
+          estilos: widget.estilos ?? null,
           variable: widget.key,
           telemetria: false,
         });
@@ -1206,8 +1601,15 @@ export function TvVariablesConfigurator() {
           formato: cfg.formato,
           tipo: cfg.tipo,
           size: cfg.size,
+          x: cfg.x,
+          y: cfg.y,
+          w: cfg.w,
+          h: cfg.h,
           order: cfg.order,
           umbrales: cfg.umbrales as PreviewUmbrales,
+          fondo: cfg.fondo,
+          colores: cfg.colores,
+          estilos: cfg.estilos,
           variable: def.variable || def.key,
           telemetria: true,
         });
@@ -1235,15 +1637,23 @@ export function TvVariablesConfigurator() {
 
 
 
-  const resizeWidget = (key: string, size: string) => {
-    updateCfg(key, { size });
+  const layoutWidget = (key: string, rect: PreviewRect | null) => {
+    const patch: Partial<VariableConfig> = rect
+      ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h }
+      : { x: null, y: null, w: null, h: null };
+
+    updateCfg(key, patch);
 
     setConfig((prev) => ({
       ...prev,
       screens: (prev.screens || []).map((screen) => ({
         ...screen,
         widgets: (screen.widgets || []).map((widget) =>
-          widget.key === key ? { ...widget, size } : widget
+          widget.key === key
+            ? { ...widget, ...(rect
+                ? { x: rect.x, y: rect.y, w: rect.w, h: rect.h }
+                : { x: null, y: null, w: null, h: null }) }
+            : widget
         ),
       })),
     }));
@@ -1384,12 +1794,19 @@ export function TvVariablesConfigurator() {
           ...(meta !== undefined ? { meta } : {}),
           order: orderByKey.get(key) ?? insertAt,
           size: row.cfg.size,
+          x: row.cfg.x,
+          y: row.cfg.y,
+          w: row.cfg.w,
+          h: row.cfg.h,
           animacion: row.cfg.animacion,
           tipo: row.cfg.tipo,
           label: row.cfg.label,
           unidad: row.cfg.unidad,
           icono: row.cfg.icono,
           umbrales: row.cfg.umbrales,
+          fondo: row.cfg.fondo,
+          colores: row.cfg.colores,
+          estilos: row.cfg.estilos,
         };
         return { ...item, widgets: [...updated, added] };
       }),
@@ -1451,6 +1868,14 @@ export function TvVariablesConfigurator() {
     }));
     setDirty(true);
     toast.success(`Duración actualizada a ${durationMs / 1000}s`);
+  };
+
+  const updateTopbarScale = (scale: number) => {
+    setConfig((prev) => ({
+      ...prev,
+      topbar: { ...(prev.topbar || {}), scale },
+    }));
+    setDirty(true);
   };
 
   const updateScreenLabel = (screenId: string, label: string) => {
@@ -1712,6 +2137,14 @@ export function TvVariablesConfigurator() {
 
           size: cfg.size,
 
+          ...(cfg.x !== null && cfg.x !== undefined ? { x: cfg.x } : {}),
+
+          ...(cfg.y !== null && cfg.y !== undefined ? { y: cfg.y } : {}),
+
+          ...(cfg.w !== null && cfg.w !== undefined ? { w: cfg.w } : {}),
+
+          ...(cfg.h !== null && cfg.h !== undefined ? { h: cfg.h } : {}),
+
           animacion: cfg.animacion,
 
           tipo: cfg.tipo,
@@ -1723,6 +2156,12 @@ export function TvVariablesConfigurator() {
           icono: cfg.icono,
 
           umbrales: variables[def.key].umbrales,
+
+          fondo: cfg.fondo,
+
+          colores: cfg.colores,
+
+          estilos: cfg.estilos,
 
         });
 
@@ -1964,9 +2403,9 @@ export function TvVariablesConfigurator() {
 
           <div>
 
-            <p className="text-[10px] font-black uppercase tracking-widest text-foreground">Topics MQTT detectados</p>
+            <p className="text-[10px] font-black uppercase tracking-widest text-foreground">Topics MQTT detectados (pendientes)</p>
 
-            <p className="text-[10px] text-muted-foreground">Topics no mapeados guardados en bandeja. Activa para usarlos como variables.</p>
+            <p className="text-[10px] text-muted-foreground">Topics no mapeados en bandeja. Al activarlos salen de aquí y aparecen en la lista de variables.</p>
 
           </div>
 
@@ -2710,17 +3149,19 @@ export function TvVariablesConfigurator() {
         bundle={bundle}
         uid={selectedTv?.uid}
         durationMs={config.slide_duration_ms ?? selectedTv?.slide_duration_ms}
+        topbarScale={typeof config.topbar?.scale === 'number' ? config.topbar.scale : 1}
         loading={bundleLoading}
         onRefresh={loadBundle}
         editable
         onReorder={reorderScreenWidgets}
-        onResize={resizeWidget}
+        onLayout={layoutWidget}
         onAddVariable={addWidgetToScreen}
         onRemoveVariable={removeWidget}
         onEdit={setEditorKey}
         onAddScreen={addScreen}
         onRemoveScreen={removeScreen}
         onUpdateDuration={updateDuration}
+        onUpdateTopbarScale={updateTopbarScale}
         onUpdateScreenLabel={updateScreenLabel}
       />
 

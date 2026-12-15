@@ -496,19 +496,117 @@ export function getZonaConfigurada(bundle, key, umbrales) {
   return getZona(bundle, key);
 }
 
+const OVERVIEW_HEIGHT_PATTERN = [1, 1.2, 0.85, 1.1, 0.9, 1.25, 1.05, 1.15];
+
+const OVERVIEW_COL_PATTERNS = [
+  [1, 1, 1, 1, 1, 1],
+  [1.5, 1, 0.8, 1.2],
+  [0.8, 1.25, 1, 1.45],
+  [1.1, 0.75, 1.3, 1],
+  [1, 1.6, 0.9, 1.1, 0.8],
+];
+
+/** Mosaico variado (rects en %) para la pantalla resumen generada. */
+export function overviewRects(count) {
+  if (!count || count <= 0) return [];
+
+  const rows = Math.min(count, Math.max(1, Math.round(count / 4)));
+  const counts = [];
+  let remaining = count;
+  for (let i = 0; i < rows; i += 1) {
+    const rowsLeft = rows - i;
+    const take = Math.ceil(remaining / rowsLeft);
+    counts.push(take);
+    remaining -= take;
+  }
+
+  const weights = counts.map((_, i) => OVERVIEW_HEIGHT_PATTERN[i % OVERVIEW_HEIGHT_PATTERN.length]);
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+
+  const rowTops = [];
+  let acc = 0;
+  for (let r = 0; r < rows; r += 1) {
+    rowTops.push(Number(acc.toFixed(3)));
+    acc += (weights[r] / totalWeight) * 100;
+  }
+  rowTops.push(100);
+
+  const rects = [];
+
+  for (let r = 0; r < rows; r += 1) {
+    const perRow = counts[r];
+    if (perRow <= 0) continue;
+    const y = rowTops[r];
+    const rowHeight = Number((rowTops[r + 1] - y).toFixed(3));
+    const pattern = OVERVIEW_COL_PATTERNS[r % OVERVIEW_COL_PATTERNS.length];
+    const colWeights = Array.from({ length: perRow }, (_, c) => pattern[c % pattern.length]);
+    const totalCol = colWeights.reduce((a, b) => a + b, 0);
+    const colBounds = [0];
+    let cacc = 0;
+
+    for (let c = 0; c < perRow; c += 1) {
+      cacc += (colWeights[c] / totalCol) * 100;
+      colBounds.push(c === perRow - 1 ? 100 : Number(cacc.toFixed(3)));
+    }
+
+    for (let c = 0; c < perRow; c += 1) {
+      const x = colBounds[c];
+      const right = colBounds[c + 1];
+      rects.push({
+        x,
+        y,
+        w: Number((right - x).toFixed(3)),
+        h: rowHeight,
+      });
+    }
+  }
+
+  return rects;
+}
+
+/** Slots (key + rect) para la pantalla resumen: todas las variables visibles. */
+function buildOverviewWidgets(variablesConfig) {
+  const entries = Object.entries(variablesConfig || {})
+    .map(([key, cfg]) => ({ key, cfg: cfg || {} }))
+    .filter(({ cfg }) => cfg.visible !== false)
+    .sort((a, b) => ((a.cfg.order ?? 0) - (b.cfg.order ?? 0)) || a.key.localeCompare(b.key));
+
+  const rects = overviewRects(entries.length);
+
+  return entries.map(({ key }, index) => {
+    const rect = rects[index] || {};
+    return {
+      key,
+      x: typeof rect.x === 'number' ? rect.x : null,
+      y: typeof rect.y === 'number' ? rect.y : null,
+      w: typeof rect.w === 'number' ? rect.w : null,
+      h: typeof rect.h === 'number' ? rect.h : null,
+      order: index,
+    };
+  });
+}
+
 /** Sanea la config guardada por el admin y devuelve solo pantallas válidas. */
 export function normalizeScreens(slidesConfig, variablesConfig = slidesConfig?.variables) {
   if (!slidesConfig || !Array.isArray(slidesConfig.screens)) return [];
   return slidesConfig.screens
-    .map((screen, idx) => ({
-      id: screen.id || `screen-${idx}`,
-      label: screen.label || `PANTALLA ${idx + 1}`,
-      layout: LAYOUTS_MANTENIMIENTO[screen.layout] ? screen.layout : 'grid2',
-      theme: screen.theme,
-      code: screen.code,
-      widgets: Array.isArray(screen.widgets)
-        ? screen.widgets
-            .map((w, wi) => {
+    .map((screen, idx) => {
+      const isResumen = screen.resumen === true;
+      const rawWidgets = isResumen
+        ? buildOverviewWidgets(variablesConfig)
+        : Array.isArray(screen.widgets)
+          ? screen.widgets
+          : [];
+
+      return {
+      id: screen.id || `screen-${idx}`,
+      label: screen.label || `PANTALLA ${idx + 1}`,
+      layout: LAYOUTS_MANTENIMIENTO[screen.layout] ? screen.layout : 'grid2',
+      theme: screen.theme,
+      code: screen.code,
+      resumen: isResumen,
+      widgets: rawWidgets
+            .map((w, wi) => {
               const meta = w && (getWidgetMeta(w.key) || getMetaDinamica(null, w.key, variablesConfig));
               if (!w || !meta) return null;
               const cfg = variablesConfig?.[w.key] || {};
@@ -519,13 +617,20 @@ export function normalizeScreens(slidesConfig, variablesConfig = slidesConfig?.v
                 key: w.key,
                 formato: cfg.formato || w.formato || DEFAULT_FORMATO_WIDGET[meta.tipo] || meta.formatoDefault || 'big-number',
                 tipo: cfg.tipo || w.tipo || 'auto',
-                size: cfg.size || w.size || null,
+                size: cfg.size || w.size || null,
+                x: typeof w.x === 'number' ? w.x : null,
+                y: typeof w.y === 'number' ? w.y : null,
+                w: typeof w.w === 'number' ? w.w : null,
+                h: typeof w.h === 'number' ? w.h : null,
                 animacion,
                 label: cfg.label || w.label || meta.label,
                 unidad: cfg.unidad ?? w.unidad ?? meta.unidad ?? '',
                 icono: cfg.icono || w.icono || meta.icono || '',
-                umbrales: cfg.umbrales || w.umbrales || null,
-                order: cfg.order ?? w.order ?? wi,
+                umbrales: cfg.umbrales || w.umbrales || null,
+                fondo: cfg.fondo || w.fondo || null,
+                colores: cfg.colores || w.colores || null,
+                estilos: cfg.estilos || w.estilos || null,
+                order: isResumen ? wi : (cfg.order ?? w.order ?? wi),
                 visible: cfg.visible ?? w.visible ?? true,
                 meta: w.meta,
                 dinamica: !!meta.dinamica,
@@ -534,9 +639,9 @@ export function normalizeScreens(slidesConfig, variablesConfig = slidesConfig?.v
               };
             })
             .filter((w) => w && w.visible !== false)
-            .sort((a, b) => a.order - b.order)
-        : [],
-    }))
+            .sort((a, b) => a.order - b.order),
+      };
+    })
     .filter((screen) => screen.widgets.length > 0);
 }
 

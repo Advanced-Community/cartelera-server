@@ -12,9 +12,24 @@ const formatTension = (valor) =>
     ? '---'
     : Number(valor).toLocaleString('es-VE', { maximumFractionDigits: 0 });
 
-export default function TopBar({ slides, current, onSelect, theme, toggleTheme, maquina, empresa, empresa_id, focusZone, focusedIndex, showFocusVisual, superCartelera, isMantenimiento, tensiones }) {
+export default function TopBar({ slides, current, onSelect, theme, toggleTheme, maquina, empresa, empresa_id, focusZone, focusedIndex, showFocusVisual, superCartelera, isMantenimiento, tensiones, topbarScale }) {
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [deferredPrompt, setDeferredPrompt] = React.useState(null);
+  const [relojAhora, setRelojAhora] = React.useState(() => new Date());
+
+  React.useEffect(() => {
+    const id = window.setInterval(() => setRelojAhora(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const reloj = relojAhora.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  const fecha = relojAhora
+    .toLocaleDateString('es-VE', { day: '2-digit', month: 'short', year: 'numeric' })
+    .toUpperCase()
+    .replace('.', '');
+
+  const tituloRaw = maquina || empresa || 'Planta General';
+  const titulo = tituloRaw.replace(/\bmantenimiento\b/gi, '').replace(/\s+/g, ' ').trim();
 
   const isMorrocel = Number(empresa_id) === 1 ||
     String(empresa || '').toLowerCase().includes('morrocel');
@@ -63,7 +78,10 @@ export default function TopBar({ slides, current, onSelect, theme, toggleTheme, 
   const mostrarTensiones = isMantenimiento && Array.isArray(tensiones) && tensiones.length > 0;
 
   return (
-    <header className={`tv-topbar${isMantenimiento ? ' tv-topbar--mantenimiento' : ''}`}>
+    <header
+      className={`tv-topbar${isMantenimiento ? ' tv-topbar--mantenimiento' : ''}`}
+      style={{ '--tv-topbar-scale': typeof topbarScale === 'number' && topbarScale > 0 ? topbarScale : 1 }}
+    >
       <div className="tv-topbar__brand">
         {mostrarTensiones ? (
           <div className="tv-topbar__tensiones" aria-label="Tensiones de línea 12, 23 y 31">
@@ -92,9 +110,11 @@ export default function TopBar({ slides, current, onSelect, theme, toggleTheme, 
       </div>
 
       <div className="tv-topbar__center">
-        <h2 className="tv-topbar__title" title={maquina || empresa || 'Planta General'}>
-          {maquina || empresa || 'Planta General'}
-        </h2>
+        {titulo ? (
+          <h2 className="tv-topbar__title" title={tituloRaw}>
+            {titulo}
+          </h2>
+        ) : null}
 
         <nav className="tv-topbar__nav" aria-label="Secciones de la cartelera">
           {slides.map((slide, i) => {
@@ -113,9 +133,12 @@ export default function TopBar({ slides, current, onSelect, theme, toggleTheme, 
         </nav>
       </div>
 
-      <div className="tv-topbar__actions">
-        <ClockDisplay />
+      <div className="tv-topbar__clock">
+        <span className="tv-topbar__clock-time">{reloj}</span>
+        <span className="tv-topbar__clock-date">{fecha}</span>
+      </div>
 
+      <div className="tv-topbar__actions">
         <button
           type="button"
           onClick={() => {
@@ -152,46 +175,4 @@ export default function TopBar({ slides, current, onSelect, theme, toggleTheme, 
       </div>
     </header>
   );
-}
-
-function ClockDisplay() {
-  return (
-    <p
-      className="font-mono"
-      style={{
-        fontSize: '9px',
-        color: 'var(--col-text-muted)',
-        fontWeight: 600,
-        margin: 0,
-        whiteSpace: 'nowrap',
-        opacity: 0.7,
-        letterSpacing: '0.05em',
-      }}
-    >
-      <LiveClock />
-    </p>
-  );
-}
-
-function LiveClock() {
-  const [timeStr, setTimeStr] = React.useState(getFullTime());
-  React.useEffect(() => {
-    const id = setInterval(() => setTimeStr(getFullTime()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  return timeStr;
-}
-
-function getFullTime() {
-  const now = new Date();
-  const date = now
-    .toLocaleDateString('es-AR', { day: '2-digit', month: 'short' })
-    .toUpperCase()
-    .replace(/\./g, '');
-  const time = now.toLocaleTimeString('es-AR', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-  });
-  return `${date} | ${time}`;
 }

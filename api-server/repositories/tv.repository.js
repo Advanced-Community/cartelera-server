@@ -88,8 +88,12 @@ class TvRepository {
       : null;
     const variables = ownVariables ?? template?.variables;
     const configVersion = propia?.config_version ?? template?.config_version;
+    const topbar = propia?.topbar && typeof propia.topbar === 'object'
+      ? propia.topbar
+      : (template?.topbar && typeof template.topbar === 'object' ? template.topbar : null);
     if (variables) resolved.variables = variables;
     if (configVersion !== undefined && configVersion !== null) resolved.config_version = configVersion;
+    if (topbar) resolved.topbar = topbar;
     if (screens.length) resolved.screens = screens;
     if (complemento.length) resolved.complemento = complemento;
     return resolved;

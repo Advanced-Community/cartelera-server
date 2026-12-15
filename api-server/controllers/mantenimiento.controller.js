@@ -118,6 +118,7 @@ class MantenimientoController {
   }
 
   // ── Telemetría de máquinas ───────────────────────────────────
+    // Telemetria de maquinas
   async getTelemetria(req, res, next) {
     try {
       const empresa_id = Number(req.query.empresa_id) || 3;
@@ -133,7 +134,28 @@ class MantenimientoController {
     }
   }
 
-  async setUmbral(req, res, next) {
+  async getTelemetriaHistory(req, res, next) {
+    try {
+      const empresa_id = Number(req.query.empresa_id) || 3;
+      const { variable_key, maquina, from, to, window, limit } = req.query;
+      if (!variable_key) {
+        return res.status(400).json({ success: false, error: { message: 'variable_key es requerido.' } });
+      }
+      const data = await mantenimientoService.getTelemetriaHistory(empresa_id, {
+        variable_key: String(variable_key),
+        maquina: maquina ? String(maquina) : undefined,
+        from: from ? String(from) : '-24h',
+        to: to ? String(to) : 'now()',
+        window: window ? String(window) : null,
+        limit: limit ? Number(limit) : 1000,
+      });
+      res.json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+async setUmbral(req, res, next) {
     try {
       const empresa_id = Number(req.body?.empresa_id) || Number(req.header('x-empresa-id')) || 3;
       const result = await mantenimientoService.setUmbral(empresa_id, req.body, req.user);
