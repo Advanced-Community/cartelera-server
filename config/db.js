@@ -18,20 +18,32 @@ const pool = mysql.createPool({
   charset: 'utf8mb4',
 });
 
-/**
- * Verifica la conexión a la base de datos al iniciar el servidor.
- * Lanza un error descriptivo si XAMPP/MySQL no está corriendo.
- */
+const dbStatus = {
+  connected: false,
+  lastCheck: null,
+};
+
 async function testConnection() {
+  let connection;
   try {
-    const connection = await pool.getConnection();
+    connection = await pool.getConnection();
+    dbStatus.connected = true;
+    dbStatus.lastCheck = new Date().toISOString();
     console.log('  ✓ MySQL conectado → Base de datos:', process.env.DB_NAME);
-    connection.release();
+    return true;
   } catch (error) {
+    dbStatus.connected = false;
+    dbStatus.lastCheck = new Date().toISOString();
     console.error('  ✗ Error de conexión a MySQL:', error.message);
-    console.error('  → Verifica que XAMPP/MySQL esté corriendo en el puerto', process.env.DB_PORT);
-    throw error;
+    console.error('  → API continuará en modo degradado; las rutas que usen DB responderán error.');
+    return false;
+  } finally {
+    if (connection) connection.release();
   }
 }
 
-module.exports = { pool, testConnection };
+function getDbStatus() {
+  return { ...dbStatus };
+}
+
+module.exports = { pool, testConnection, getDbStatus };
