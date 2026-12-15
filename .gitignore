@@ -1,5 +1,4 @@
-﻿# tv-display deploy branch
-tv-display/node_modules/
-tv-display/dist/
+﻿node_modules/
+dist/
 .env
 

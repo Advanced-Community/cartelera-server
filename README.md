@@ -1,10 +1,9 @@
 ﻿# TV Display (cartelera)
 
-Deploy branch con solo la app TV (Vite). Root Directory: `tv-display`.
+Deploy branch con solo la app TV (contenido en raíz).
 
 ## Run
 ```bash
-cd tv-display
 npm install
 npm run dev
 ```
