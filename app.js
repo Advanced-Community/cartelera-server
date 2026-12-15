@@ -6,7 +6,7 @@ require('dotenv').config();
 const http    = require('http');
 const express = require('express');
 const cors    = require('cors');
-const { testConnection } = require('./config/db');
+const { testConnection, getDbStatus } = require('./config/db');
 const errorHandler = require('./middlewares/errorHandler');
 const { initSocket } = require('./socket');
 
@@ -63,11 +63,18 @@ app.use((req, res, next) => {
 
 // Health check
 app.get('/api/health', (req, res) => {
+  const db = getDbStatus();
   res.json({
     success: true,
-    message: 'API Server operativo',
+    message: db.connected
+      ? 'API Server operativo'
+      : 'API Server operativo en modo degradado (MySQL no disponible)',
     timestamp: new Date().toISOString(),
     version: '1.0.0',
+    database: {
+      connected: db.connected,
+      last_check: db.lastCheck,
+    },
   });
 });
 
@@ -127,7 +134,10 @@ async function start() {
   console.log('══════════════════════════════════════════');
 
   // Verificar conexión a MySQL antes de levantar
-  await testConnection();
+  const dbConnected = await testConnection();
+  if (!dbConnected) {
+    console.warn('  ! MySQL no disponible: la API arranca en modo degradado.');
+  }
 
   // Inicializar Socket.io sobre el mismo servidor HTTP
   initSocket(httpServer);
