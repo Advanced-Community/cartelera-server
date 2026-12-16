@@ -469,7 +469,8 @@ class MantenimientoService {
         value_text: typeof v.valor === 'string' ? v.valor : null,
         value: v.valor,
         fuera_de_rango: v.fuera_de_rango ?? null,
-      }));
+      }))
+      .filter((p) => !opts.maquina || p.maquina === opts.maquina);
     return { enabled: false, available: false, source: 'mysql', points, error: 'influx_unavailable' };
   }
 
