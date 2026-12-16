@@ -1,5 +1,5 @@
 ﻿// api-server/services/influx-telemetry.service.js
-const { Point, isConfigured, getWriteApi, getQueryApi, warnOnce, BUCKET } = require('../config/influx');
+const { Point, getWriteApi, getQueryApi, warnOnce, BUCKET } = require('../config/influx');
 
 function sanitizeKey(v) {
   return String(v ?? '').trim().slice(0, 128);
@@ -15,38 +15,40 @@ function toFluxString(v) {
 
 function writeTelemetriaPoints(rows = []) {
   const writeApi = getWriteApi();
-  if (!writeApi) {
-    if (!isConfigured()) return { written: 0, enabled: false };
-    return { written: 0, enabled: false };
-  }
-  let written = 0;
-  for (const row of rows) {
-    const variableKey = sanitizeKey(row.variable_key || row.variable);
-    if (!variableKey) continue;
-    const point = new Point('telemetria_variable')
-      .tag('empresa_id', String(row.empresa_id ?? ''))
-      .tag('variable_key', variableKey);
-    if (row.maquina) point.tag('maquina', sanitizeTag(row.maquina));
-    if (row.topic) point.tag('topic', sanitizeTag(row.topic));
-    if (row.unidad) point.tag('unidad', sanitizeTag(row.unidad));
+  if (!writeApi) return { written: 0, enabled: false };
+  try {
+    let written = 0;
+    for (const row of rows) {
+      const variableKey = sanitizeKey(row.variable_key || row.variable);
+      if (!variableKey) continue;
+      const point = new Point('telemetria_variable')
+        .tag('empresa_id', String(row.empresa_id ?? ''))
+        .tag('variable_key', variableKey);
+      if (row.maquina) point.tag('maquina', sanitizeTag(row.maquina));
+      if (row.topic) point.tag('topic', sanitizeTag(row.topic));
+      if (row.unidad) point.tag('unidad', sanitizeTag(row.unidad));
 
-    const value = row.valor;
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      point.floatField('value_num', value);
-    } else if (value !== null && value !== undefined) {
-      point.stringField('value_text', String(value).slice(0, 500));
-    } else {
-      continue;
+      const value = row.valor;
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        point.floatField('value_num', value);
+      } else if (value !== null && value !== undefined) {
+        point.stringField('value_text', String(value).slice(0, 500));
+      } else {
+        continue;
+      }
+      if (typeof row.fuera_de_rango === 'boolean') point.booleanField('fuera_de_rango', row.fuera_de_rango);
+      if (row.ts instanceof Date) point.timestamp(row.ts);
+      else if (row.ts) point.timestamp(new Date(row.ts));
+      else point.timestamp(new Date());
+
+      writeApi.writePoint(point);
+      written++;
     }
-    if (typeof row.fuera_de_rango === 'boolean') point.booleanField('fuera_de_rango', row.fuera_de_rango);
-    if (row.ts instanceof Date) point.timestamp(row.ts);
-    else if (row.ts) point.timestamp(new Date(row.ts));
-    else point.timestamp(new Date());
-
-    writeApi.writePoint(point);
-    written++;
+    return { written, enabled: true };
+  } catch (err) {
+    warnOnce(`write error: ${err.message}`);
+    return { written: 0, enabled: false, error: 'influx_unavailable' };
   }
-  return { written, enabled: true };
 }
 
 async function flushInflux() {
@@ -61,7 +63,7 @@ async function flushInflux() {
 
 async function queryTelemetriaHistory({ empresa_id, variable_key, maquina, from = '-24h', to = 'now()', window = null, limit = 1000 }) {
   const queryApi = getQueryApi();
-  if (!queryApi) return { enabled: isConfigured(), points: [] };
+  if (!queryApi) return { enabled: false, available: false, source: 'influx', points: [], error: 'influx_disabled' };
 
   const key = sanitizeKey(variable_key);
   if (!key) throw new Error('variable_key es obligatorio');
@@ -80,13 +82,19 @@ async function queryTelemetriaHistory({ empresa_id, variable_key, maquina, from 
   |> range(start: ${rangeStart}, stop: ${rangeStop})
   |> filter(fn: (r) => r._measurement == "telemetria_variable")
   |> filter(fn: (r) => r.empresa_id == "${toFluxString(empresa)}")
-  |> filter(fn: (r) => r.variable_key == "${toFluxString(key)}")${maquinaFilter}
+  |> filter(fn: (r) => r.variable_key == "${toFluxString(key)}")${maquinaFilter}${aggregate}
   |> filter(fn: (r) => r._field == "value_num" || r._field == "value_text" || r._field == "fuera_de_rango")
   |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
   |> sort(columns: ["_time"], desc: false)
   |> limit(n: ${safeLimit})`;
 
-  const rows = await queryApi.collectRows(flux);
+  let rows;
+  try {
+    rows = await queryApi.collectRows(flux);
+  } catch (err) {
+    warnOnce(`query error: ${err.message}`);
+    return { enabled: false, available: false, source: 'influx', points: [], error: 'influx_unavailable' };
+  }
   const points = rows.map((r) => ({
     ts: r._time,
     variable_key: key,
@@ -99,7 +107,7 @@ async function queryTelemetriaHistory({ empresa_id, variable_key, maquina, from 
     value: typeof r.value_num === 'number' ? r.value_num : (r.value_text != null ? r.value_text : null),
     fuera_de_rango: typeof r.fuera_de_rango === 'boolean' ? r.fuera_de_rango : null,
   }));
-  return { enabled: true, points };
+  return { enabled: true, available: true, source: 'influx', points };
 }
 
 function normalizeRange(v, fallback) {
