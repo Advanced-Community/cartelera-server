@@ -442,7 +442,35 @@ class MantenimientoService {
   }
 
   async getTelemetriaHistory(empresa_id = EMPRESA_MANTENIMIENTO, opts = {}) {
-    return influxTelemetry.queryTelemetriaHistory({ empresa_id, ...opts });
+    try {
+      const resultado = await influxTelemetry.queryTelemetriaHistory({ empresa_id, ...opts });
+      if (resultado?.enabled !== false && resultado?.available !== false) return resultado;
+    } catch (error) {
+      console.warn('[telemetria] influx history no disponible:', error.message);
+    }
+
+    let actual;
+    try {
+      actual = await this.getTelemetria(empresa_id, opts.maquina_id ?? null);
+    } catch (error) {
+      console.warn('[telemetria] fallback MySQL no disponible:', error.message);
+      actual = { variables: {}, actualizado: null };
+    }
+    const points = Object.entries(actual.variables || {})
+      .filter(([variable]) => !opts.variable_key || variable === opts.variable_key)
+      .map(([variable, v]) => ({
+        ts: v.lectura_at || actual.actualizado,
+        variable_key: variable,
+        empresa_id,
+        maquina: v.maquina ?? null,
+        topic: null,
+        unidad: v.unidad ?? null,
+        value_num: typeof v.valor === 'number' ? v.valor : null,
+        value_text: typeof v.valor === 'string' ? v.valor : null,
+        value: v.valor,
+        fuera_de_rango: v.fuera_de_rango ?? null,
+      }));
+    return { enabled: false, available: false, source: 'mysql', points, error: 'influx_unavailable' };
   }
 
   /**
@@ -543,7 +571,7 @@ class MantenimientoService {
             ts: ultimaLectura || new Date(),
           }))
         );
-        void influxTelemetry.flushInflux();
+        void influxTelemetry.flushInflux().catch((e) => console.warn('[telemetria] influx flush error:', e.message));
       } catch (influxError) {
         console.warn('[telemetria] influx write error:', influxError.message);
       }
